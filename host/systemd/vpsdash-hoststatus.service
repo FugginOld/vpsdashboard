@@ -1,0 +1,11 @@
+[Unit]
+Description=Collect host status for the VPS Dashboard (maintenance, protection, SSH, Dockwatch)
+After=docker.service crowdsec.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/vpsdash/vpsdash.env
+ExecStart=/usr/local/sbin/vpsdash-hoststatus
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=120

@@ -1,0 +1,42 @@
+# VPS Dashboard. Install with ../install.sh, or copy this folder to /opt/stacks/vps-dashboard
+# (so Dockge sees it), create .env from .env.example, then: docker compose up -d
+services:
+  vps-dashboard:
+    container_name: vps-dashboard
+    image: python:3.13-alpine
+    restart: unless-stopped
+    command: ["python", "-u", "/app/server.py"]
+    working_dir: /app
+    env_file: .env
+    # Host network so it can reach CrowdSec LAPI, Beszel and Uptime Kuma on the host's 127.0.0.1.
+    # server.py binds to BIND:PORT (127.0.0.1:8095 by default); publish it on the tailnet with
+    #   tailscale serve --bg --http=8095 http://127.0.0.1:8095
+    # so nothing is exposed publicly.
+    network_mode: host
+    environment:
+      - TZ=${TZ:-UTC}
+      - BIND=127.0.0.1
+      - PORT=8095
+      - NPM_LOGS=/npm/logs
+      - NPM_PROXY_HOSTS=/npm/proxy_host
+      - TS_SOCKET=/ts/tailscaled.sock
+      - BACKUP_STATUS=/backup/status.json
+      - HOST_STATUS=/hoststatus/status.json
+      - SERVICES_FILE=/config/services.json
+    volumes:
+      - ./app:/app:ro
+      - ./services.json:/config/services.json:ro
+      - ${NPM_DATA:-/opt/stacks/nginx-proxy-manager/data}/logs:/npm/logs:ro
+      - ${NPM_DATA:-/opt/stacks/nginx-proxy-manager/data}/nginx/proxy_host:/npm/proxy_host:ro
+      # tailscaled socket, used only for GET /localapi/v0/status (non-root = read-only access)
+      - /var/run/tailscale:/ts:ro
+      # nightly backup status (only status.json needs to be readable by uid 65534)
+      - /var/lib/vpsdash-backup:/backup:ro
+      # host status, written each minute by the root timer vpsdash-hoststatus
+      - /var/lib/vpsdash-hoststatus:/hoststatus:ro
+    read_only: true
+    user: "65534:65534"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8095/healthz"]
+      interval: 60s
+      timeout: 5s

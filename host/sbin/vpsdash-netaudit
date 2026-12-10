@@ -1,0 +1,76 @@
+#!/usr/bin/python3 -I
+"""Tailnet grant audit: full TCP scan of every online tailnet peer from this server (e.g. tag:vps).
+
+The tailnet policy should let tag:vps reach only the ports in /etc/vpsdash-netaudit/expected.json.
+Tailscale silently drops packets its filter denies, so a denied port shows as "filtered" and any
+"open" or "closed" (RST) port means the filter let the packet through. Each such port that is not
+expected is drift. Tailscale's own PeerAPI port (random, listed in PeerAPIURL; used for Taildrop
+and peer DNS) bypasses the filter by design and authorizes requests itself, so it is shown but not
+counted as drift. Runs as root from vpsdash-netaudit.timer and writes
+/var/lib/vpsdash-hoststatus/netaudit.json (0644, no secrets) for the VPS Dashboard.
+"""
+import json, os, re, subprocess, sys, time, xml.etree.ElementTree as ET
+
+CONF = "/etc/vpsdash-netaudit/expected.json"
+OUT = "/var/lib/vpsdash-hoststatus/netaudit.json"
+NMAP = ["nmap", "-sS", "-Pn", "-n", "-p-", "-T4", "--max-retries", "1", "--min-rate", "800",
+        "--host-timeout", "15m", "-e", "tailscale0", "-oX", "-"]
+
+
+def write(doc):
+    tmp = OUT + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(doc, f)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, OUT)
+
+
+def main():
+    started = time.time()
+    doc = {"startedAt": started, "ok": False}
+    try:
+        expected = json.load(open(CONF)).get("peers", {})
+        st = json.loads(subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=30, check=True).stdout)
+        self_ips = set(st.get("Self", {}).get("TailscaleIPs") or [])
+        peers = []
+        for p in (st.get("Peer") or {}).values():
+            ip4 = next((a for a in p.get("TailscaleIPs") or [] if ":" not in a and a not in self_ips), None)
+            if ip4:
+                peers.append({"ip": ip4, "name": (p.get("DNSName") or "").split(".")[0] or p.get("HostName"),
+                              "os": p.get("OS"), "online": bool(p.get("Online")),
+                              "peerapi": sorted({int(m) for u in p.get("PeerAPIURL") or [] if ip4 in u
+                                                 for m in re.findall(r":(\d+)$", u)})})
+        targets = [p["ip"] for p in peers if p["online"]]
+        found = {}
+        if targets:
+            r = subprocess.run(NMAP + targets, capture_output=True, text=True, timeout=3600)
+            if r.returncode != 0:
+                raise RuntimeError("nmap exited %d: %s" % (r.returncode, r.stderr.strip()[:200]))
+            for host in ET.fromstring(r.stdout).iter("host"):
+                addr = host.find("address").get("addr")
+                found[addr] = sorted(((int(pt.get("portid")), pt.find("state").get("state"))
+                                      for pt in host.iter("port") if pt.find("state").get("state") in ("open", "closed")))
+        results, drift = [], 0
+        for p in sorted(peers, key=lambda x: x["name"] or ""):
+            exp = sorted(expected.get(p["ip"], {}).get("tcp", []))
+            row = {**p, "expected": exp}
+            if p["online"]:
+                reach = found.get(p["ip"], [])
+                row["reachable"] = [{"port": n, "state": s, **({"peerapi": True} if n in p["peerapi"] else {})} for n, s in reach]
+                row["unexpected"] = [n for n, _ in reach if n not in exp and n not in p["peerapi"]]
+                row["expectedDown"] = [n for n in exp if n not in {m for m, s in reach if s == "open"}]
+                drift += len(row["unexpected"])
+            results.append(row)
+        doc.update(ok=True, peers=results, drift=drift, scanned=len(targets),
+                   offline=[p["name"] for p in peers if not p["online"]])
+    except Exception as e:
+        doc["error"] = f"{type(e).__name__}: {str(e)[:200]}"
+    doc["finishedAt"] = time.time()
+    doc["durationSec"] = round(doc["finishedAt"] - started)
+    write(doc)
+    print(json.dumps({k: doc.get(k) for k in ("ok", "drift", "scanned", "offline", "durationSec", "error")}))
+    sys.exit(0 if doc["ok"] else 1)
+
+
+if __name__ == "__main__":
+    main()

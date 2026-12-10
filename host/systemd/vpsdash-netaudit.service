@@ -1,0 +1,14 @@
+[Unit]
+Description=Tailnet grant audit: scan tailnet peers from this server and compare with expected grants
+After=tailscaled.service
+Wants=tailscaled.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vpsdash-netaudit
+Nice=10
+TimeoutStartSec=3900
+ProtectHome=read-only
+ProtectSystem=strict
+ReadWritePaths=/var/lib/vpsdash-hoststatus
+PrivateTmp=yes

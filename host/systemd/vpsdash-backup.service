@@ -1,0 +1,11 @@
+[Unit]
+Description=Nightly encrypted restic backup (append-only rest-server)
+Wants=network-online.target tailscaled.service docker.service
+After=network-online.target tailscaled.service docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vpsdash-backup
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=2h

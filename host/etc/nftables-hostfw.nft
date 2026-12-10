@@ -1,0 +1,21 @@
+#!/usr/sbin/nft -f
+# Host input firewall. Own table only; never flushes Docker/Tailscale/CrowdSec rules.
+# Docker-published ports are DNAT'd and traverse FORWARD, so 80/443 for NPM are unaffected by this chain.
+table inet hostfw
+delete table inet hostfw
+table inet hostfw {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    ct state established,related accept
+    ct state invalid drop
+    iif lo accept
+    iifname "tailscale0" accept                 # full access from the tailnet
+    iifname { "docker0", "br-*" } accept        # containers -> host (beszel hub -> agent :45876)
+    meta l4proto icmp accept
+    meta l4proto ipv6-icmp accept
+    udp sport 67 udp dport 68 accept            # DHCPv4 client
+    udp dport 546 accept                        # DHCPv6 client
+    tcp dport { 22, 80, 443 } accept            # SSH, HTTP, HTTPS
+    udp dport 41641 accept                      # Tailscale direct connections
+  }
+}

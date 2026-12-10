@@ -1,0 +1,13 @@
+[Unit]
+Description=Tailnet traffic accounting for the VPS Dashboard (nft table inet tsacct, counters only)
+After=network-pre.target hostfw.service
+Before=network-online.target tailscaled.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/nftables-tsacct.nft
+ExecStop=/usr/sbin/nft delete table inet tsacct
+
+[Install]
+WantedBy=multi-user.target

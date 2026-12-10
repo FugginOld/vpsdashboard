@@ -1,0 +1,101 @@
+#!/bin/bash
+# Nightly encrypted restic backup to a rest-server (ideally --append-only) reached over Tailscale.
+# Optional: the dashboard only reads /var/lib/vpsdash-backup/status.json, so any job that writes that file works.
+# Config: /etc/vpsdash-backup/env (see host/etc/backup.env.example)   Status: /var/lib/vpsdash-backup/status.json
+# Run by vpsdash-backup.timer. Manual run: systemctl start vpsdash-backup
+set -uo pipefail
+umask 077
+
+CONF=/etc/vpsdash-backup
+STATE=/var/lib/vpsdash-backup
+STAGE=$STATE/staging
+LOG=$STATE/last-run.log
+set -a; . "$CONF/env"; set +a
+mkdir -p "$STATE"; chmod 755 "$STATE"   # status.json is read by the VPS Dashboard; everything else stays root-only
+
+exec 9>"$STATE/lock"
+flock -n 9 || { echo "another backup is running"; exit 1; }
+
+START=$(date +%s)
+: > "$LOG"; chmod 600 "$LOG"
+log() { echo "$(date '+%F %T') $*" | tee -a "$LOG"; }
+mask() { sed -E 's#(://[^:/@]+:)[^@]+@#\1***@#g'; }
+
+write_status() {  # result message [summary-json]
+  python3 - "$STATE/status.json" "$1" "$2" "${3:-{\}}" "$START" <<'PY'
+import json, sys, time, os
+path, result, message, summary, start = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5])
+try:
+    old = json.load(open(path))
+except Exception:
+    old = {}
+try:
+    s = json.loads(summary)
+except Exception:
+    s = {}
+now = int(time.time())
+st = {"lastRun": now, "lastResult": result, "message": message, "durationSec": now - start,
+      "lastSuccess": old.get("lastSuccess"), "lastSnapshot": old.get("lastSnapshot")}
+if result == "ok":
+    st["lastSuccess"] = now
+    st["lastSnapshot"] = {"id": s.get("snapshot_id", "")[:8], "dataAdded": s.get("data_added"),
+                          "filesNew": s.get("files_new"), "filesChanged": s.get("files_changed"),
+                          "totalFiles": s.get("total_files_processed"), "totalBytes": s.get("total_bytes_processed")}
+tmp = path + ".tmp"
+json.dump(st, open(tmp, "w"))
+os.chmod(tmp, 0o644)
+os.replace(tmp, path)
+PY
+}
+
+fail() { log "FAILED: $1"; write_status error "$1"; exit 1; }
+
+# 1. Consistent copies of live databases
+rm -rf "$STAGE"; mkdir -p "$STAGE/sqlite"; chmod 700 "$STAGE"
+if [ -n "${KUMA_MARIADB_CONTAINER:-}" ]; then   # Uptime Kuma v2 with embedded MariaDB
+  log "dumping Uptime Kuma (MariaDB)"
+  docker exec "$KUMA_MARIADB_CONTAINER" sh -c 'mariadb-dump --single-transaction -S /app/data/run/mariadb.sock -u root kuma' \
+    > "$STAGE/uptime-kuma.sql" 2>>"$LOG" || fail "Uptime Kuma database dump failed"
+fi
+log "copying SQLite databases"
+python3 - "$STAGE/sqlite" ${SQLITE_DBS:-} >>"$LOG" 2>&1 <<'PY' || fail "SQLite copy failed"
+import sqlite3, sys, os
+out = sys.argv[1]
+for src in sys.argv[2:]:
+    if not os.path.exists(src):
+        print("missing", src); continue
+    dst = os.path.join(out, src.strip("/").replace("/", "__"))
+    s = sqlite3.connect(f"file:{src}?mode=ro", uri=True); d = sqlite3.connect(dst)
+    s.backup(d); d.close(); s.close()
+    print("copied", src)
+PY
+
+# 2. Repository (created on first run; append-only still allows init)
+HOSTPORT=$(sed -E 's#^rest:https?://([^@]*@)?([^/]+)/.*#\2#' <<<"$RESTIC_REPOSITORY")
+if ! curl -s -o /dev/null --max-time 10 "http://$HOSTPORT/"; then
+  fail "backup receiver not reachable at $HOSTPORT (is the rest-server container running?)"
+fi
+if ! restic cat config >/dev/null 2> >(mask >>"$LOG"); then
+  log "repository not found, initialising"
+  restic init 2>&1 | mask >>"$LOG"; [ "${PIPESTATUS[0]}" = 0 ] || fail "cannot reach or create the repository at $HOSTPORT"
+fi
+
+# 3. Backup
+log "backing up"
+EXCL=(); for e in ${BACKUP_EXCLUDES:-}; do EXCL+=(--exclude "$e"); done
+# BACKUP_PATHS is word-split on purpose (globs allowed); paths must not contain spaces
+SUMMARY=$(restic backup --json --tag nightly --host "$(hostname)" "${EXCL[@]}" \
+  $BACKUP_PATHS /usr/local/sbin/vpsdash-backup \
+  "$STAGE" 2> >(mask >>"$LOG") | grep '"message_type":"summary"' | tail -1)
+[ -n "$SUMMARY" ] || fail "restic backup failed (see $LOG)"
+log "snapshot done: $SUMMARY"
+
+# 4. Weekly integrity check (Sundays): verify structure and re-read 5% of the data
+if [ "$(date +%u)" = 7 ]; then
+  log "weekly check"
+  restic check --read-data-subset=5% 2>&1 | mask >>"$LOG"; [ "${PIPESTATUS[0]}" = 0 ] || fail "restic check reported problems (see $LOG)"
+fi
+
+rm -rf "$STAGE"
+write_status ok "Backup completed" "$SUMMARY"
+log "ok"

@@ -1,0 +1,55 @@
+table inet tsacct
+delete table inet tsacct
+# Traffic accounting on tailscale0 for the VPS Dashboard. Counts only: every
+# chain has policy accept and no verdict rules, so it cannot block anything.
+# Only established flows are counted, so the 6-hourly nmap grant audit (SYNs to every port) adds no entries.
+# Loaded by tsacct.service. Read by /usr/local/sbin/vpsdash-hoststatus.
+# Key = peer address . protocol . service port.
+#   in_*  = bytes the VPS receives, out_* = bytes the VPS sends
+#   *_c   = connections the VPS started (service port = the peer's port)
+#   *_s   = connections the peer started (service port = the VPS's port)
+table inet tsacct {
+	set in_c4  { type ipv4_addr . inet_proto . inet_service; flags dynamic; counter; size 8192; }
+	set out_c4 { type ipv4_addr . inet_proto . inet_service; flags dynamic; counter; size 8192; }
+	set in_s4  { type ipv4_addr . inet_proto . inet_service; flags dynamic; counter; size 8192; }
+	set out_s4 { type ipv4_addr . inet_proto . inet_service; flags dynamic; counter; size 8192; }
+	set in_c6  { type ipv6_addr . inet_proto . inet_service; flags dynamic; counter; size 8192; }
+	set out_c6 { type ipv6_addr . inet_proto . inet_service; flags dynamic; counter; size 8192; }
+	set in_s6  { type ipv6_addr . inet_proto . inet_service; flags dynamic; counter; size 8192; }
+	set out_s6 { type ipv6_addr . inet_proto . inet_service; flags dynamic; counter; size 8192; }
+
+	chain input {
+		type filter hook input priority 10; policy accept;
+		iifname != "tailscale0" return
+		meta l4proto != { tcp, udp } return
+		ct state != established return
+		ct direction reply    meta nfproto ipv4 add @in_c4 { ip  saddr . meta l4proto . th sport }
+		ct direction original meta nfproto ipv4 add @in_s4 { ip  saddr . meta l4proto . th dport }
+		ct direction reply    meta nfproto ipv6 add @in_c6 { ip6 saddr . meta l4proto . th sport }
+		ct direction original meta nfproto ipv6 add @in_s6 { ip6 saddr . meta l4proto . th dport }
+	}
+	chain output {
+		type filter hook output priority 10; policy accept;
+		oifname != "tailscale0" return
+		meta l4proto != { tcp, udp } return
+		ct state != established return
+		ct direction original meta nfproto ipv4 add @out_c4 { ip  daddr . meta l4proto . th dport }
+		ct direction reply    meta nfproto ipv4 add @out_s4 { ip  daddr . meta l4proto . th sport }
+		ct direction original meta nfproto ipv6 add @out_c6 { ip6 daddr . meta l4proto . th dport }
+		ct direction reply    meta nfproto ipv6 add @out_s6 { ip6 daddr . meta l4proto . th sport }
+	}
+	# Docker containers (e.g. NPM -> a home server over the tailnet) are routed, so they pass forward, not input/output.
+	chain forward {
+		type filter hook forward priority 10; policy accept;
+		meta l4proto != { tcp, udp } return
+		ct state != established return
+		iifname "tailscale0" ct direction reply    meta nfproto ipv4 add @in_c4  { ip  saddr . meta l4proto . th sport }
+		iifname "tailscale0" ct direction original meta nfproto ipv4 add @in_s4  { ip  saddr . meta l4proto . th dport }
+		oifname "tailscale0" ct direction original meta nfproto ipv4 add @out_c4 { ip  daddr . meta l4proto . th dport }
+		oifname "tailscale0" ct direction reply    meta nfproto ipv4 add @out_s4 { ip  daddr . meta l4proto . th sport }
+		iifname "tailscale0" ct direction reply    meta nfproto ipv6 add @in_c6  { ip6 saddr . meta l4proto . th sport }
+		iifname "tailscale0" ct direction original meta nfproto ipv6 add @in_s6  { ip6 saddr . meta l4proto . th dport }
+		oifname "tailscale0" ct direction original meta nfproto ipv6 add @out_c6 { ip6 daddr . meta l4proto . th dport }
+		oifname "tailscale0" ct direction reply    meta nfproto ipv6 add @out_s6 { ip6 daddr . meta l4proto . th sport }
+	}
+}

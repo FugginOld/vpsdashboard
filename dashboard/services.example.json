@@ -1,0 +1,9 @@
+[
+  {"name": "Nginx Proxy Manager", "ctr": "nginx-proxy-manager-nginx-proxy-manager-1", "image": "jc21/nginx-proxy-manager:latest", "expose": "public", "ports": "0.0.0.0:80, 0.0.0.0:443, 127.0.0.1:81", "url": "http://myvps:81", "dir": "/opt/stacks/nginx-proxy-manager"},
+  {"name": "Uptime Kuma", "ctr": "uptime-kuma", "image": "louislam/uptime-kuma:2", "expose": "tailnet", "ports": "127.0.0.1:3001", "url": "http://myvps:3001", "dir": "/opt/stacks/uptime-kuma"},
+  {"name": "Dockge", "ctr": "dockge-dockge-1", "image": "louislam/dockge:1", "expose": "tailnet", "ports": "127.0.0.1:5001", "url": "http://myvps:5001", "dir": "/opt/dockge"},
+  {"name": "Beszel hub", "ctr": "beszel", "image": "henrygd/beszel", "expose": "tailnet", "ports": "127.0.0.1:8090", "url": "http://myvps:8090", "dir": "/opt/stacks/beszel"},
+  {"name": "Beszel agent", "ctr": "beszel-agent", "image": "henrygd/beszel-agent", "expose": "host", "ports": "host network :45876", "url": null, "dir": "/opt/stacks/beszel-agent"},
+  {"name": "Dockwatch", "ctr": "dockwatch", "image": "ghcr.io/fugginold/dockwatch:latest", "expose": "none", "ports": "none (checks every 24 h)", "url": null, "dir": "/root/dockwatch"},
+  {"name": "VPS Dashboard", "ctr": "vps-dashboard", "image": "python:3.13-alpine", "expose": "tailnet", "ports": "127.0.0.1:8095", "url": "http://myvps:8095", "dir": "/opt/stacks/vps-dashboard"}
+]

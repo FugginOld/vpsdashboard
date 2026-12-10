@@ -1,0 +1,877 @@
+#!/usr/bin/python3 -I
+"""Collect host maintenance, protection, public exposure, SSH-login, Dockwatch and tailnet (per-service traffic, latency) status for the VPS Dashboard.
+
+Runs as root from vpsdash-hoststatus.timer (every minute) and writes
+/var/lib/vpsdash-hoststatus/status.json (world-readable; holds no secrets).
+The dashboard container mounts that directory read-only, so it needs no extra privileges.
+Slow parts (apt, Dockwatch logs) are cached in the same file and refreshed less often.
+The pqcheck section (post-quantum key exchange) runs weekly; `vpsdash-hoststatus --pqcheck` forces it.
+"""
+import collections, datetime as dt, glob, ipaddress, json, os, re, subprocess, sys, time
+
+# Site settings come from /etc/vpsdash/vpsdash.env (systemd EnvironmentFile); see host/etc/vpsdash.env.example.
+ENV = os.environ.get
+
+OUT_DIR = "/var/lib/vpsdash-hoststatus"
+OUT = os.path.join(OUT_DIR, "status.json")
+HOME_IP = ENV("HOME_IP", "")   # your home public IP, labelled "home" (optional)
+TAILNET = [ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48")]
+UNITS = ["hostfw.service", "crowdsec.service", "crowdsec-firewall-bouncer.service", "tailscaled.service",
+         "docker.service", "ssh.service", "vpsdash-backup.timer", "apt-daily-upgrade.timer"]
+UNITS = ENV("UNITS", " ".join(UNITS)).split()
+NFT_TABLES = [("inet", "hostfw"), ("ip", "crowdsec"), ("ip6", "crowdsec6")]
+NOTABLE = [("docker", re.compile(r"^(docker-|containerd)")), ("crowdsec", re.compile(r"^crowdsec")),
+           ("tailscale", re.compile(r"^tailscale$")), ("kernel", re.compile(r"^linux-(image|headers)"))]
+
+
+def run(cmd, timeout=30):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, p.stdout
+    except Exception as e:
+        return -1, f"{type(e).__name__}"
+
+
+def ts_iso(t):
+    return dt.datetime.fromtimestamp(t, dt.timezone.utc).isoformat() if t else None
+
+
+def classify_ip(ip):
+    if ip == HOME_IP:
+        return "home"
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return "unknown"
+    if any(a in n for n in TAILNET):
+        return "tailnet"
+    if a.is_loopback:
+        return "local"
+    return "public"
+
+
+# ---------------- Maintenance (cached ~10 min, or when dpkg/apt state changes) ----------------
+def apt_key():
+    m = [os.path.getmtime(p) for p in ["/var/lib/dpkg/status", "/var/lib/apt/lists"] if os.path.exists(p)]
+    return max(m) if m else 0
+
+
+def collect_maintenance():
+    out = {}
+    out["rebootRequired"] = os.path.exists("/run/reboot-required")
+    try:
+        with open("/run/reboot-required.pkgs") as f:
+            out["rebootPkgs"] = sorted({l.strip() for l in f if l.strip()})
+    except OSError:
+        out["rebootPkgs"] = []
+    out["kernelRunning"] = os.uname().release
+    _, txt = run(["dpkg-query", "-W", "-f", "${Package}\t${Status}\n", "linux-image-[0-9]*"])
+    kernels = [l.split("\t")[0].replace("linux-image-", "") for l in txt.splitlines()
+               if l.endswith("install ok installed") and "-dbg" not in l]
+    if kernels:
+        _, srt = run(["bash", "-c", "printf '%s\\n' \"$@\" | sort -V | tail -1", "_", *kernels])
+        out["kernelNewest"] = srt.strip() or None
+    lists = glob.glob("/var/lib/apt/lists/*InRelease") or glob.glob("/var/lib/apt/lists/*Release")
+    out["listsUpdated"] = ts_iso(max(os.path.getmtime(p) for p in lists)) if lists else None
+
+    code, txt = run(["apt", "list", "--upgradable"], timeout=60)
+    pkgs = []
+    for l in txt.splitlines():
+        m = re.match(r"^([^/\s]+)/(\S+)\s+(\S+)\s+\S+\s+\[upgradable from: ([^\]]+)\]", l)
+        if not m:
+            continue
+        name, suite, new, old = m.groups()
+        group = "security" if "security" in suite else next((g for g, rx in NOTABLE if rx.search(name)), "debian" if suite in ("stable", "trixie", "trixie-updates", "stable-updates") or "debian" in suite else "other")
+        pkgs.append({"name": name, "suite": suite.split(",")[0], "new": new, "old": old, "group": group})
+    out["upgradable"] = pkgs
+    out["aptOk"] = code == 0
+
+    # unattended-upgrades: last run, its result, and the last run that installed something
+    uu = {"lastRun": None, "lastResult": None, "lastInstall": None, "lastInstallPkgs": []}
+    try:
+        with open("/var/log/unattended-upgrades/unattended-upgrades.log", errors="replace") as f:
+            lines = f.readlines()[-4000:]
+        pending = None
+        for l in lines:
+            m = re.match(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ (\w+) (.*)$", l.rstrip())
+            if not m:
+                continue
+            t, lvl, msg = m.groups()
+            when = dt.datetime.strptime(t, "%Y-%m-%d %H:%M:%S").astimezone().isoformat()
+            if msg.startswith("Starting unattended upgrades script"):
+                uu["lastRun"], uu["lastResult"], pending = when, "running or interrupted", None
+            elif msg.startswith("Packages that will be upgraded:"):
+                pending = (when, msg.split(":", 1)[1].split())
+            elif msg.startswith("All upgrades installed"):
+                uu["lastResult"] = "installed"
+                if pending:
+                    uu["lastInstall"], uu["lastInstallPkgs"] = pending
+            elif msg.startswith("No packages found"):
+                uu["lastResult"] = "nothing to install"
+            elif lvl in ("ERROR", "CRITICAL"):
+                uu["lastResult"] = "error: " + msg[:160]
+    except OSError:
+        pass
+    out["unattended"] = uu
+    out["collectedAt"] = ts_iso(time.time())
+    return out
+
+
+# ---------------- Protection (every run) ----------------
+def collect_protection():
+    out = {}
+    _, txt = run(["nft", "list", "tables"])
+    present = {tuple(l.split()[1:3]) for l in txt.splitlines() if l.startswith("table ")}
+    out["tables"] = [{"family": f, "name": n, "loaded": (f, n) in present} for f, n in NFT_TABLES]
+    _, chain = run(["nft", "list", "chain", "inet", "hostfw", "input"])
+    out["hostfwPolicyDrop"] = "policy drop" in chain
+    code, txt = run(["nft", "-j", "list", "sets"])
+    sets = []
+    if code == 0:
+        try:
+            for x in json.loads(txt).get("nftables", []):
+                s = x.get("set")
+                if s and s.get("table") in ("crowdsec", "crowdsec6"):
+                    sets.append({"name": s["name"], "elements": len(s.get("elem") or [])})
+        except ValueError:
+            pass
+    out["banSets"] = sets
+    code, txt = run(["cscli", "bouncers", "list", "-o", "json"])
+    bouncers = []
+    if code == 0:
+        try:
+            for b in json.loads(txt) or []:
+                lp = b.get("last_pull")
+                age = None
+                if lp:
+                    try:
+                        age = int(time.time() - dt.datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", lp.replace("Z", "+00:00"))).timestamp())
+                    except ValueError:
+                        pass
+                bouncers.append({"name": b.get("name"), "type": b.get("type"), "lastPull": lp, "ageSec": age,
+                                 "firewall": "firewall" in (b.get("type") or b.get("name") or "")})
+        except ValueError:
+            pass
+    out["bouncers"] = bouncers
+    out["cscliOk"] = code == 0
+    units = []
+    _, txt = run(["systemctl", "show", "-p", "Id,ActiveState,SubState,ActiveEnterTimestamp,NextElapseUSecRealtime", "--", *UNITS])
+    for block in txt.strip().split("\n\n"):
+        kv = dict(l.split("=", 1) for l in block.splitlines() if "=" in l)
+        if kv.get("Id"):
+            units.append({"unit": kv["Id"], "active": kv.get("ActiveState"), "sub": kv.get("SubState"),
+                          "since": kv.get("ActiveEnterTimestamp") or None, "next": kv.get("NextElapseUSecRealtime") or None})
+    out["units"] = units
+    return out
+
+
+# ---------------- Public exposure (every run) ----------------
+# What the internet should reach: anything else that is reachable from outside is flagged.
+EXPECTED_PUBLIC = {("tcp", 22): "SSH", ("tcp", 80): "HTTP (NPM)", ("tcp", 443): "HTTPS (NPM)", ("udp", 41641): "Tailscale direct"}
+if ENV("EXPECTED_PUBLIC"):   # e.g. "tcp/22=SSH tcp/80=HTTP tcp/443=HTTPS udp/41641=Tailscale"
+    EXPECTED_PUBLIC = {(k.split("/")[0], int(k.split("/")[1].split("=")[0])): (k.split("=", 1) + [""])[1] for k in ENV("EXPECTED_PUBLIC").split()}
+INFRA_ALLOWED = {("udp", 68): "DHCPv4 client", ("udp", 546): "DHCPv6 client"}  # allowed by hostfw, not expected to listen
+_DOCKER_NETS = [ipaddress.ip_network(n) for n in ("172.16.0.0/12", "192.168.0.0/16", "10.0.0.0/8")]
+
+
+def _ports(spec):
+    out = set()
+    for part in spec.strip("{} ").split(","):
+        part = part.strip()
+        if re.fullmatch(r"\d+-\d+", part):
+            a, b = map(int, part.split("-"))
+            out.update(range(a, min(b, a + 1024) + 1))
+        elif part.isdigit():
+            out.add(int(part))
+    return out
+
+
+def _addr_scope(addr):
+    a = addr.split("%")[0].strip("[]")
+    if a in ("*", "0.0.0.0", "::"):
+        return "any"
+    try:
+        ip = ipaddress.ip_address(a)
+    except ValueError:
+        return "unknown"
+    if ip.is_loopback:
+        return "local"
+    if any(ip in n for n in TAILNET):
+        return "tailnet"
+    if ip.is_link_local or any(ip in n for n in _DOCKER_NETS):
+        return "internal"
+    return "public"
+
+
+def collect_exposure():
+    out = {}
+    # 1. What hostfw's INPUT chain lets in from any interface (rules without iif/iifname)
+    code, chain = run(["nft", "list", "chain", "inet", "hostfw", "input"])
+    loaded = code == 0
+    policy_drop = "policy drop" in chain
+    allowed, broad = set(), []
+    for l in chain.splitlines():
+        l = l.strip()
+        if not l.endswith("accept") or re.search(r"\biif(name)?\b", l) or l.startswith(("ct state", "meta l4proto icmp", "meta l4proto ipv6-icmp")):
+            continue
+        m = re.search(r"\b(tcp|udp) dport (\{[^}]*\}|\S+)", l)
+        if m:
+            allowed.update((m.group(1), n) for n in _ports(m.group(2)))
+        else:
+            broad.append(l)
+    out["firewall"] = {"loaded": loaded, "policyDrop": policy_drop, "broadRules": broad,
+                       "allows": [{"proto": p, "port": n, "label": EXPECTED_PUBLIC.get((p, n)) or INFRA_ALLOWED.get((p, n))}
+                                  for p, n in sorted(allowed)]}
+    fw_open = loaded and policy_drop  # otherwise INPUT lets everything through
+    # 2. Docker-published ports: DNAT'd through FORWARD, so hostfw does not filter them
+    docker_pub = {}
+    _, ids = run(["docker", "ps", "-q"])
+    if ids.split():
+        _, txt = run(["docker", "inspect", *ids.split()])
+        for c in json.loads(txt or "[]"):
+            for key, binds in ((c.get("NetworkSettings") or {}).get("Ports") or {}).items():
+                port, proto = key.split("/")
+                for b in binds or []:
+                    if _addr_scope(b.get("HostIp") or "0.0.0.0") in ("any", "public"):
+                        docker_pub[(proto, int(b["HostPort"]))] = {"container": c["Name"].lstrip("/"), "target": int(port)}
+    # 3. Host listeners from ss
+    _, txt = run(["ss", "-Htulpn"])
+    listeners = {}
+    for l in txt.splitlines():
+        p = l.split()
+        if len(p) < 5:
+            continue
+        proto, local = p[0], p[4]
+        addr, _, port = local.rpartition(":")
+        if not port.isdigit():
+            continue
+        m = re.search(r'\(\("([^"]+)"', l)
+        listeners.setdefault((proto, int(port)), []).append({"addr": addr, "scope": _addr_scope(addr), "proc": m.group(1) if m else "?"})
+    exposed, shielded = {}, []
+    for (proto, port), info in docker_pub.items():
+        exposed[(proto, port)] = {"via": "docker", "process": "docker-proxy", "container": info["container"]}
+    for key, ls in listeners.items():
+        outside = [x for x in ls if x["scope"] in ("any", "public")]
+        if not outside or key in exposed:
+            continue
+        proc = outside[0]["proc"]
+        if proc == "docker-proxy":
+            continue  # its binding is handled from docker inspect above
+        if not fw_open or key in allowed:
+            exposed[key] = {"via": "host", "process": proc}
+        else:
+            shielded.append({"proto": key[0], "port": key[1], "process": proc, "addr": outside[0]["addr"]})
+    rows = []
+    for (proto, port), v in sorted(exposed.items()):
+        rows.append({"proto": proto, "port": port, **v, "label": EXPECTED_PUBLIC.get((proto, port)),
+                     "expected": (proto, port) in EXPECTED_PUBLIC})
+    out["exposed"] = rows
+    out["unexpected"] = [r for r in rows if not r["expected"]]
+    out["missing"] = [{"proto": p, "port": n, "label": l} for (p, n), l in sorted(EXPECTED_PUBLIC.items()) if (p, n) not in exposed]
+    out["shielded"] = sorted(shielded, key=lambda x: (x["proto"], x["port"]))
+    out["extraAllowed"] = [{"proto": p, "port": n} for p, n in sorted(allowed) if (p, n) not in EXPECTED_PUBLIC and (p, n) not in INFRA_ALLOWED]
+    out["clean"] = loaded and policy_drop and not out["unexpected"] and not out["extraAllowed"] and not broad
+    return out
+
+
+# ---------------- SSH logins (every run) ----------------
+_ACCEPT = re.compile(r"^Accepted (\S+) for (\S+) from (\S+) port \d+ ssh2(?:: (\S+) (\S+))?")
+_FAIL = [re.compile(r"^Invalid user (\S*) from (\S+) port"),
+         re.compile(r"^Connection closed by authenticating user (\S+) (\S+) port"),
+         re.compile(r"^Disconnected from authenticating user (\S+) (\S+) port"),
+         re.compile(r"^Failed (?:password|publickey|none) for (?:invalid user )?(\S+) from (\S+) port")]
+
+
+def key_names():
+    names = {}
+    _, txt = run(["ssh-keygen", "-lf", "/root/.ssh/authorized_keys"])
+    for l in txt.splitlines():
+        p = l.split()
+        if len(p) >= 3:
+            names[p[1]] = " ".join(p[2:-1]) if p[-1].startswith("(") else " ".join(p[2:])
+    return names
+
+
+def scan_ssh(since):
+    """Parse sshd journal lines since `since` (journalctl -S syntax)."""
+    code, txt = run(["journalctl", "-u", "ssh", "-S", since, "-o", "short-unix", "--no-pager"], timeout=60)
+    keys = key_names()
+    logins, fails = [], []  # fails: (t, user, ip)
+    for l in txt.splitlines():
+        p = l.split(None, 3)
+        if len(p) < 4:
+            continue
+        try:
+            t = float(p[0])
+        except ValueError:
+            continue
+        msg = p[3]
+        m = _ACCEPT.match(msg)
+        if m:
+            method, user, ip, ktype, fp = m.groups()
+            logins.append({"t": ts_iso(t), "user": user, "ip": ip, "method": method, "src": classify_ip(ip),
+                           "key": keys.get(fp) or (fp[:20] + "…" if fp else None)})
+            continue
+        for rx in _FAIL:
+            m = rx.match(msg)
+            if m:
+                fails.append((t, m.group(1) or "(empty)", m.group(2)))
+                break
+    return code == 0, logins, fails
+
+
+def collect_ssh(old):
+    """24 h detail every run; the 7-day totals and login list are rescanned every 30 min."""
+    now = time.time()
+    ok, logins24, fails24 = scan_ssh("-24h")
+    week = old.get("_week") if old.get("ok") else None
+    if not week or now - week.get("at", 0) > 1800:
+        _, wl, wf = scan_ssh("-7d")
+        week = {"at": now, "logins": wl, "failed": len(wf)}
+    seen = {(x["t"], x["ip"]) for x in logins24}
+    cutoff = ts_iso(now - 7 * 86400)
+    logins = sorted([x for x in week["logins"] if (x["t"], x["ip"]) not in seen and x["t"] >= cutoff] + logins24,
+                    key=lambda x: x["t"], reverse=True)
+    ips, users = {}, {}
+    for _, u, ip in fails24:
+        ips[ip] = ips.get(ip, 0) + 1
+        users[u] = users.get(u, 0) + 1
+    hourly = [0] * 24
+    for t, _, _ in fails24:
+        hourly[max(0, min(23, 23 - int((now - t) // 3600)))] += 1
+    _, who = run(["who"])
+    sessions = [{"user": p[0], "tty": p[1], "from": p[-1].strip("()") if p[-1].startswith("(") else None}
+                for p in (l.split() for l in who.splitlines()) if p]
+    return {"ok": ok, "logins": logins[:20], "logins7d": len(logins), "logins24h": len(logins24),
+            "failed24h": len(fails24), "failed7d": max(week["failed"], len(fails24)), "failedHourly": hourly,
+            "failedIps24h": len(ips), "topIps24h": sorted(ips.items(), key=lambda x: -x[1])[:6],
+            "topUsers24h": sorted(users.items(), key=lambda x: -x[1])[:6], "sessions": sessions,
+            "_week": week}
+
+
+# ---------------- Dockwatch (cached ~5 min) ----------------
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def collect_dockwatch():
+    out = {"ok": False}
+    code, txt = run(["docker", "inspect", "dockwatch"])
+    if code != 0:
+        out["error"] = "dockwatch container not found"
+        return out
+    info = json.loads(txt)[0]
+    args = info.get("Config", {}).get("Cmd") or []
+    interval = int(args[args.index("--interval") + 1]) if "--interval" in args and args.index("--interval") + 1 < len(args) else 86400
+    out.update(running=info.get("State", {}).get("Running"), startedAt=info.get("State", {}).get("StartedAt"), interval=interval)
+    p = subprocess.run(["docker", "logs", "-t", "--since", "2160h", "dockwatch"], capture_output=True, text=True, timeout=60)
+    sessions, updates, first_run = [], [], None
+    for l in (p.stdout + p.stderr).splitlines():
+        l = _ANSI.sub("", l).replace("dockwatch> ", "")
+        m = re.match(r"^(\S+)\s+(?:INFO|WARN|ERRO|FATA)\S*\s+(.*)$", l)
+        if not m:
+            continue
+        t, msg = m.group(1), re.sub(r"^\[\d+\]\s*", "", m.group(2)).strip()
+        if msg.startswith("Session done"):
+            kv = dict(re.findall(r"(\w+)=(\d+)", msg))
+            sessions.append({"t": t, "scanned": int(kv.get("Scanned", 0)), "updated": int(kv.get("Updated", 0)), "failed": int(kv.get("Failed", 0))})
+        elif msg.startswith("Found new"):
+            m2 = re.match(r"Found new (\S+) image \((\S+)\)", msg)
+            updates.append({"t": t, "image": m2.group(1) if m2 else msg, "id": m2.group(2) if m2 else None})
+        elif msg.startswith("Unable to update"):
+            updates.append({"t": t, "image": None, "error": msg[:200]})
+        elif msg.startswith("Scheduling first run:"):
+            first_run = msg.split(":", 1)[1].strip()
+    out["sessions"] = sessions[-30:]
+    out["updates"] = updates[-20:]
+    if first_run:
+        try:
+            nxt = dt.datetime.strptime(first_run.replace(" UTC", ""), "%Y-%m-%d %H:%M:%S %z").timestamp()
+            while nxt < time.time():
+                nxt += interval
+            out["nextRun"] = ts_iso(nxt)
+        except ValueError:
+            pass
+    _, ids = run(["docker", "ps", "-q"])
+    images = []
+    if ids.split():
+        _, txt = run(["docker", "inspect", *ids.split()])
+        ctrs = json.loads(txt or "[]")
+        _, itxt = run(["docker", "image", "inspect", *{c["Image"] for c in ctrs}])
+        imgs = {i["Id"]: i for i in json.loads(itxt or "[]")}
+        for c in ctrs:
+            i = imgs.get(c["Image"], {})
+            labels = c.get("Config", {}).get("Labels") or {}
+            images.append({"container": c["Name"].lstrip("/"), "image": c.get("Config", {}).get("Image"),
+                           "imageId": c["Image"].split(":")[-1][:12], "imageCreated": i.get("Created"),
+                           "containerCreated": c.get("Created"),
+                           "watched": labels.get("com.centurylinklabs.watchtower.enable", labels.get("dockwatch.enable", "true")) != "false"})
+    out["images"] = sorted(images, key=lambda x: x["container"])
+    out["ok"] = True
+    out["collectedAt"] = ts_iso(time.time())
+    return out
+
+
+# ---------------- Tailnet: per-service traffic (nft table inet tsacct) and latency (tailscale ping) ----------------
+TS_SVC_KEEP = 4096
+MOBILE_OS = ("android", "ios")
+PING_EVERY_MOBILE = 600  # phones: every 10 min, to spare their battery
+_PONG = re.compile(r"pong from \S+ \((\S+?)(?:, \d+)?\) via (.+?) in ([\d.]+)ms")
+
+
+def _tsacct_counters():
+    """{(peer, proto, port, side): [rx, tx]} from the accounting sets. side c = VPS started it, s = peer started it."""
+    code, raw = run(["nft", "-j", "list", "table", "inet", "tsacct"], timeout=10)
+    if code != 0:
+        return None
+    acc = {}
+    for o in json.loads(raw).get("nftables", []):
+        st = o.get("set")
+        if not st or not st.get("elem"):
+            continue
+        name = st["name"]  # in_c4, out_s6, ...
+        d, side = name.split("_")[0], name.split("_")[1][0]
+        for e in st["elem"]:
+            el = e.get("elem") or {}
+            peer, proto, port = el["val"]["concat"]
+            k = (peer, proto, int(port), side)
+            acc.setdefault(k, [0, 0])[0 if d == "in" else 1] += int((el.get("counter") or {}).get("bytes") or 0)
+    return acc
+
+
+def _ping(ip):
+    """Disco ping first (gives the path); TSMP as fallback (works through a sleeping DERP-only peer)."""
+    for extra in ([], ["--tsmp"]):
+        code, out = run(["tailscale", "ping", *extra, "-c", "1", "--timeout", "3s", ip], timeout=6)
+        m = _PONG.search(out or "")
+        if m:
+            via = m.group(2)
+            return {"ms": round(float(m.group(3)), 1), "via": "DERP " + via[5:-1] if via.startswith("DERP(") else via}
+    return {"ms": None, "via": None}
+
+
+def collect_tailnet(old, old_raw, now):
+    import concurrent.futures as cf
+    code, raw = run(["tailscale", "status", "--json"], timeout=10)
+    peers = list((json.loads(raw).get("Peer") or {}).values()) if code == 0 else []
+    names, v6map, ts_tot = {}, {}, {}
+    for p in peers:
+        ips = p.get("TailscaleIPs") or []
+        if not ips:
+            continue
+        names[ips[0]] = p.get("HostName")
+        for x in ips[1:]:
+            v6map[x] = ips[0]
+        ts_tot[ips[0]] = [p.get("RxBytes") or 0, p.get("TxBytes") or 0]
+    out = {"collectedAt": ts_iso(now)}
+
+    # per-service traffic
+    cur = _tsacct_counters()
+    prev = {tuple(k.split("|")[:2]) + (int(k.split("|")[2]), k.split("|")[3]): v for k, v in (old_raw.get("svc") or {}).items()}
+    dt_ = max(1.0, now - (old_raw.get("at") or 0)) if old_raw.get("at") else None
+    svc = {}
+    if cur is None:
+        out["accounting"] = False
+    else:
+        out["accounting"] = True
+        for (peer, proto, port, side), (rx, tx) in cur.items():
+            ip = v6map.get(peer, peer)
+            pv = prev.get((peer, proto, port, side))
+            # counters restart when the table is reloaded: treat a decrease as a fresh start
+            drx = (rx - pv[0] if pv and rx >= pv[0] else rx if pv is None and dt_ and old_raw.get("svc") else 0) if dt_ else 0
+            dtx = (tx - pv[1] if pv and tx >= pv[1] else tx if pv is None and dt_ and old_raw.get("svc") else 0) if dt_ else 0
+            key = f"{proto}|{port}|{side}"
+            row = svc.setdefault(ip, {}).setdefault(key, {"proto": proto, "port": port, "side": side, "rx": 0, "tx": 0, "rxRate": 0, "txRate": 0})
+            row["rx"] += rx; row["tx"] += tx
+            if dt_:
+                row["rxRate"] += round(drx / dt_); row["txRate"] += round(dtx / dt_)
+    # Tailscale's own per-peer totals for the same minute: the remainder is encryption overhead, tailscale serve, ICMP
+    other = {}
+    pts = old_raw.get("ts") or {}
+    for ip, (rx, tx) in ts_tot.items():
+        if dt_ and ip in pts and rx >= pts[ip][0] and tx >= pts[ip][1]:
+            srx = sum(r["rxRate"] for r in (svc.get(ip) or {}).values())
+            stx = sum(r["txRate"] for r in (svc.get(ip) or {}).values())
+            other[ip] = {"rxRate": max(0, round((rx - pts[ip][0]) / dt_) - srx), "txRate": max(0, round((tx - pts[ip][1]) / dt_) - stx)}
+    out["services"] = {ip: sorted(rows.values(), key=lambda r: -(r["rx"] + r["tx"])) for ip, rows in svc.items()}
+    out["other"] = other
+    out["sampleSec"] = round(dt_) if dt_ else None
+    new_raw = {"at": now, "svc": {f"{k[0]}|{k[1]}|{k[2]}|{k[3]}": v for k, v in (cur or {}).items()}, "ts": ts_tot}
+
+    # latency
+    lat_old = old.get("latency") or {}
+    due = []
+    for p in peers:
+        ips = p.get("TailscaleIPs") or []
+        if not ips or not p.get("Online"):
+            continue
+        prev_l = lat_old.get(ips[0]) or {}
+        every = PING_EVERY_MOBILE if (p.get("OS") or "").lower() in MOBILE_OS else 55
+        if now - (prev_l.get("at") or 0) >= every:
+            due.append(ips[0])
+    lat = {ip: v for ip, v in lat_old.items() if ip in names}
+    if due:
+        with cf.ThreadPoolExecutor(max_workers=8) as ex:
+            for ip, r in zip(due, ex.map(_ping, due)):
+                hist = ((lat.get(ip) or {}).get("hist") or [])[-59:] + [[round(now), r["ms"]]]
+                lat[ip] = {**r, "at": round(now), "hist": hist}
+    out["latency"] = lat
+    return out, new_raw
+
+
+# ---------------- Geo map of everything CrowdSec reads (NPM logs + sshd), refreshed every 10 min ----------------
+GEO_OUT = os.path.join(OUT_DIR, "geo.json")
+GEO_EVERY = 600
+GEO_DB = "/var/lib/crowdsec/data/GeoLite2-City.mmdb"   # downloaded and kept current by CrowdSec's geoip-enrich
+ASN_DB = "/var/lib/crowdsec/data/GeoLite2-ASN.mmdb"
+NPM_DATA = ENV("NPM_DATA", "/opt/stacks/nginx-proxy-manager/data")
+NPM_LOG_DIR = os.path.join(NPM_DATA, "logs")
+VPS_IP = ENV("VPS_IP", "")   # empty: the source address of the default route
+
+
+def _default_ip():
+    _, txt = run(["ip", "-4", "route", "get", "1.1.1.1"])
+    m = re.search(r"\bsrc (\S+)", txt or "")
+    return m.group(1) if m else ""
+
+
+VPS_IP = VPS_IP or _default_ip()
+# Home marker on the map: "lat,lon" (round it). Empty: GeoIP location of HOME_IP, or no marker.
+HOME_LATLON = tuple(float(x) for x in ENV("HOME_LATLON", "").split(",")) if ENV("HOME_LATLON") else None
+GEO_STATE = os.path.join(OUT_DIR, "geo-state.json")   # root-only: incremental SSH failure counts per IP and hour
+WINDOWS = (("24h", 86400), ("7d", 7 * 86400), ("30d", 30 * 86400))
+_CLS_ORDER = ("flagged", "ssh", "scanner", "visitor")
+
+
+_skip_memo, _tmin_memo = {}, {}
+
+
+def _geo_skip(ip):
+    v = _skip_memo.get(ip)
+    if v is None:
+        v = _skip_memo[ip] = _geo_skip_raw(ip)
+    return v
+
+
+def _npm_time(b):
+    """'30/Nov/2026:20:28:22 -0500' -> epoch, parsing each minute once."""
+    k = b[:17] + b[20:]
+    base = _tmin_memo.get(k)
+    if base is None:
+        base = _tmin_memo[k] = dt.datetime.strptime((b[:17] + b[20:]).decode(), "%d/%b/%Y:%H:%M %z").timestamp()
+    return base + int(b[18:20])
+
+
+def _npm_hour(b):
+    """b'30/Nov/2026:20 -0500' -> epoch of that hour."""
+    v = _tmin_memo.get(b)
+    if v is None:
+        v = _tmin_memo[b] = dt.datetime.strptime(b.decode(), "%d/%b/%Y:%H %z").timestamp()
+    return v
+
+
+def _ssh_hourly(now):
+    """{ip: {hour_epoch: failures}} for 30 days, read incrementally from the journal (the full read takes ~20 s)."""
+    try:
+        with open(GEO_STATE) as f:
+            st = json.load(f)
+    except Exception:
+        st = {}
+    since = st.get("sshAt")
+    hours = {ip: {int(h): n for h, n in d.items()} for ip, d in (st.get("ssh") or {}).items()}
+    if not since or now - since > 30 * 86400:
+        since, hours = None, {}
+    _, _, fails = scan_ssh(f"@{int(since)}" if since else "-30d")
+    for t, _user, ip in fails:
+        if since and t <= since:
+            continue
+        h = int(t // 3600 * 3600)
+        d = hours.setdefault(ip, {})
+        d[h] = d.get(h, 0) + 1
+    cut = now - 30 * 86400 - 3600
+    hours = {ip: {h: n for h, n in d.items() if h >= cut} for ip, d in hours.items()}
+    hours = {ip: d for ip, d in hours.items() if d}
+    tmp = GEO_STATE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"sshAt": now, "ssh": hours}, f, separators=(",", ":"))
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, GEO_STATE)
+    return hours
+
+
+def _geo_skip_raw(ip):
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return True
+    return a.is_private or a.is_loopback or a.is_link_local or any(a in n for n in TAILNET) or ip == VPS_IP
+
+
+def collect_geo():
+    import gzip, maxminddb
+    now = time.time()
+    t30 = now - WINDOWS[-1][1]
+    ips = {}  # ip -> {"web": [t...] per window counts, ...}
+
+    def rec(ip):
+        return ips.setdefault(ip, {"req": [0, 0, 0], "bad": [0, 0, 0], "fb": [0, 0, 0], "ssh": [0, 0, 0], "alerts": [0, 0, 0], "scen": set(), "last": 0})
+
+    def bump(r, key, t, n=1):
+        for i, (_, w) in enumerate(WINDOWS):
+            if now - t <= w:
+                r[key][i] += n
+        r["last"] = max(r["last"], t)
+
+    # 1) NPM access logs (proxy hosts + fallback = requests to the bare IP / unknown names, nearly all scanners).
+    # Per line only one counter increment keyed by (ip, hour, bad, fallback); everything else runs once per key.
+    agg = collections.Counter()
+    for path in glob.glob(os.path.join(NPM_LOG_DIR, "*access.log*")):
+        name = os.path.basename(path)
+        fallback = name.startswith("fallback_")
+        if not (fallback or name.startswith("proxy-host-")) or os.path.getmtime(path) < t30:
+            continue
+        try:
+            with (gzip.open if path.endswith(".gz") else open)(path, "rb") as f:
+                for line in f:
+                    i = line.find(b"[Client ", 28)
+                    if i < 0 or line[:1] != b"[":
+                        continue
+                    sp = line[29:44].split()
+                    code = sp[0] if len(sp[0]) == 3 else sp[1] if len(sp) > 1 else b""
+                    agg[(line[i + 8:line.find(b"]", i)], line[1:15] + line[21:27], code[:1] in (b"4", b"5"), fallback,
+                         b'"Uptime-Kuma/' in line)] += 1
+        except (OSError, EOFError):
+            continue
+    for (ipb, hk, bad, fb, kuma), n in agg.items():
+        if kuma:
+            continue
+        ip = ipb.decode("ascii", "replace")
+        if _geo_skip(ip):
+            continue
+        try:
+            t = _npm_hour(hk) + 1800
+        except ValueError:
+            continue
+        if t < t30:
+            continue
+        r = rec(ip)
+        bump(r, "req", t, n)
+        if fb:
+            bump(r, "fb", t, n)
+        if bad:
+            bump(r, "bad", t, n)
+    # 2) SSH failures (same journal CrowdSec reads)
+    for ip, d in _ssh_hourly(now).items():
+        if not _geo_skip(ip):
+            r = rec(ip)
+            for h, n in d.items():
+                bump(r, "ssh", h + 1800, n)
+    # 3) CrowdSec alerts (local scenarios) and current local bans
+    code, raw = run(["cscli", "alerts", "list", "--since", "720h", "-l", "0", "-o", "json"], timeout=60)
+    for a in (json.loads(raw) or []) if code == 0 and raw.strip() else []:
+        ip = (a.get("source") or {}).get("ip") or (a.get("source") or {}).get("value")
+        if not ip or _geo_skip(ip):
+            continue
+        try:
+            t = dt.datetime.fromisoformat((a.get("created_at") or "").replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            continue
+        r = rec(ip)
+        bump(r, "alerts", t)
+        r["scen"].add((a.get("scenario") or "").split("/")[-1])
+    code, raw = run(["cscli", "decisions", "list", "-o", "json"], timeout=30)
+    banned = set()
+    for a in (json.loads(raw) or []) if code == 0 and raw.strip() and raw.strip() != "null" else []:
+        for d in a.get("decisions") or []:
+            if d.get("type") == "ban" and d.get("scope", "").lower() == "ip":
+                banned.add(d.get("value"))
+
+    city = maxminddb.open_database(GEO_DB)
+    try:
+        asn = maxminddb.open_database(ASN_DB)
+    except Exception:
+        asn = None
+    points, countries = {}, {}
+    unknown = [0, 0, 0]
+    for ip, r in ips.items():
+        g = city.get(ip) or {}
+        loc = g.get("location") or {}
+        lat, lon = loc.get("latitude"), loc.get("longitude")
+        cc = (g.get("country") or g.get("registered_country") or {}).get("iso_code") or "??"
+        cname = ((g.get("country") or g.get("registered_country") or {}).get("names") or {}).get("en") or "Unknown"
+        a = asn.get(ip) if asn else None
+        org = (a or {}).get("autonomous_system_organization")
+        is_banned = ip in banned
+        for i, (wn, _) in enumerate(WINDOWS):
+            if not (r["req"][i] or r["ssh"][i] or r["alerts"][i]):
+                continue
+            cls = ("flagged" if r["alerts"][i] or is_banned else "ssh" if r["ssh"][i] else
+                   "scanner" if r["fb"][i] == r["req"][i] or r["bad"][i] == r["req"][i] else "visitor")
+            c = countries.setdefault(cc, {"cc": cc, "name": cname, "w": {}})
+            cw = c["w"].setdefault(wn, {"ips": dict.fromkeys(_CLS_ORDER, 0), "req": 0, "ssh": 0, "alerts": 0})
+            cw["ips"][cls] += 1; cw["req"] += r["req"][i]; cw["ssh"] += r["ssh"][i]; cw["alerts"] += r["alerts"][i]
+            if lat is None:
+                unknown[i] += 1
+                continue
+            key = (round(lat * 2) / 2, round(lon * 2) / 2)   # 0.5° buckets
+            pt = points.setdefault(key, {"lat": key[0], "lon": key[1], "cc": cc, "places": collections.Counter(), "w": {}, "ipl": []})
+            place = ", ".join(x for x in (((g.get("city") or {}).get("names") or {}).get("en"), cname) if x)
+            pt["places"][place] += 1
+            pw = pt["w"].setdefault(wn, {"ips": dict.fromkeys(_CLS_ORDER, 0), "req": 0, "ssh": 0, "alerts": 0})
+            pw["ips"][cls] += 1; pw["req"] += r["req"][i]; pw["ssh"] += r["ssh"][i]; pw["alerts"] += r["alerts"][i]
+            if i == len(WINDOWS) - 1:
+                pt["ipl"].append({"ip": ip, "org": org, "cls": cls, "req": r["req"], "ssh": r["ssh"], "alerts": r["alerts"],
+                                  "scen": sorted(x for x in r["scen"] if x)[:3], "banned": is_banned, "last": round(r["last"]),
+                                  "home": ip == HOME_IP})
+    out_pts = []
+    for pt in points.values():
+        rank = {c: k for k, c in enumerate(_CLS_ORDER)}
+        pt["ipl"].sort(key=lambda x: (rank[x["cls"]], -(x["req"][2] + x["ssh"][2])))
+        out_pts.append({"lat": pt["lat"], "lon": pt["lon"], "cc": pt["cc"], "place": pt["places"].most_common(1)[0][0],
+                        "w": pt["w"], "ips": pt["ipl"][:8], "nIps": len(pt["ipl"])})
+    vps = (city.get(VPS_IP) or {}).get("location") or {} if VPS_IP else {}
+    return {"generatedAt": now, "windows": [w for w, _ in WINDOWS], "points": out_pts,
+            "countries": sorted(countries.values(), key=lambda c: -sum(c["w"].get("30d", {}).get("ips", {}).values())),
+            "unknown": dict(zip([w for w, _ in WINDOWS], unknown)), "bannedNow": len(banned),
+            "markers": {"vps": [vps.get("latitude"), vps.get("longitude")], "home": list(HOME_LATLON) if HOME_LATLON else _home_geo(city)},
+            "geoDbBuilt": city.metadata().build_epoch}
+
+
+def _home_geo(city):
+    loc = (city.get(HOME_IP) or {}).get("location") or {} if HOME_IP else {}
+    return [loc.get("latitude"), loc.get("longitude")] if loc else None
+
+
+# ---------------- Post-quantum key exchange (pqcheck, weekly or when the software changes) ----------------
+# pqcheck (github.com/serversathome/pqcheck) was reviewed and built from source on 2026-12-08;
+# build it from reviewed source (v0.3.6 was used). It only reads pre-auth SSH/TLS handshakes.
+PQ_BIN = "/usr/local/lib/pqcheck/pqcheck"
+PQ_EVERY = 7 * 86400
+PQ_RETRY = 3600          # after a failed run
+PQ_NPM_CONF = os.path.join(NPM_DATA, "nginx/proxy_host")
+PQ_FIXED = ["ssh://127.0.0.1:22"] + ENV("PQ_EXTRA_TARGETS", "").split()   # sshd + e.g. the tailscale serve HTTPS URL of the dashboard
+PQ_GOOD = ("PQ", "PQ-NONSTD")
+
+
+def pq_targets():
+    names = set()
+    for p in glob.glob(os.path.join(PQ_NPM_CONF, "*.conf")):
+        with open(p) as f:
+            for m in re.finditer(r"^\s*server_name\s+([^;]+);", f.read(), re.M):
+                names.update(n for n in m.group(1).split() if re.fullmatch(r"[A-Za-z0-9.-]+\.[A-Za-z]{2,}", n))
+    return PQ_FIXED + [f"https://{n}" for n in sorted(names)]
+
+
+def pq_key(targets):
+    """Anything whose change could change the result: the targets, NPM's image (its OpenSSL), OpenSSH, tailscaled."""
+    _, ids = run(["docker", "ps", "-q", "--filter", "label=com.docker.compose.project=" + ENV("NPM_PROJECT", "nginx-proxy-manager")])
+    _, img = run(["docker", "inspect", "-f", "{{.Image}}", *ids.split()]) if ids.split() else (0, "")
+    _, pkgs = run(["dpkg-query", "-W", "-f", "${Package}=${Version} ", "openssh-server", "tailscale"])
+    return {"targets": targets, "npmImage": img.strip()[:19], "pkgs": pkgs.strip()}
+
+
+def collect_pqcheck(key):
+    t0 = time.time()
+    p = subprocess.run(["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "--no-new-privs",
+                        PQ_BIN, "--json", "--no-dns", "--fail-on", "never", "--timeout", "8s", *key["targets"]],
+                       capture_output=True, text=True, timeout=110, cwd="/")
+    if p.returncode != 0:
+        raise RuntimeError(f"pqcheck exit {p.returncode}: {(p.stderr or p.stdout).strip()[:150]}")
+    doc = json.loads(p.stdout)
+    res = [{"target": r["target"], "protocol": r["protocol"], "host": r["host"], "port": r["port"], "status": r["status"],
+            "negotiated": (r.get("negotiated") or {}).get("name"), "software": r.get("software"),
+            "offeredPq": [a["name"] for a in r.get("offered") or [] if a.get("class") in ("pq-nist", "pq")],
+            "certificate": (r.get("certificate") or {}).get("name"), "note": r.get("note"), "error": r.get("error")}
+           for r in doc.get("results") or []]
+    return {"checkedAt": t0, "durationSec": round(time.time() - t0, 1), "version": doc.get("version"),
+            "rulesVersion": doc.get("rules_version"), "results": res,
+            "notPq": sum(r["status"] not in PQ_GOOD + ("ERROR",) for r in res),
+            "errors": sum(r["status"] == "ERROR" for r in res)}
+
+
+def safe(fn):
+    try:
+        return {"ok": True, **fn()} if fn is not collect_dockwatch else fn()
+    except Exception as e:
+        return {"ok": False, "error": f"{fn.__name__} failed: {type(e).__name__}: {str(e)[:120]}"}
+
+
+def main():
+    os.makedirs(OUT_DIR, exist_ok=True)
+    os.chmod(OUT_DIR, 0o755)
+    try:
+        with open(OUT) as f:
+            old = json.load(f)
+    except Exception:
+        old = {}
+    now = time.time()
+    st = {"generatedAt": now}
+    m_old = old.get("maintenance") or {}
+    if m_old.get("ok") and m_old.get("_key") == apt_key() and now - old.get("_maintAt", 0) < 600:
+        st["maintenance"], st["_maintAt"] = m_old, old["_maintAt"]
+    else:
+        st["maintenance"] = {**safe(collect_maintenance), "_key": apt_key()}
+        st["_maintAt"] = now
+    st["maintenance"]["rebootRequired"] = os.path.exists("/run/reboot-required")  # always fresh
+    st["protection"] = safe(collect_protection)
+    st["exposure"] = safe(collect_exposure)
+    try:
+        st["ssh"] = collect_ssh(old.get("ssh") or {})
+    except Exception as e:
+        st["ssh"] = {"ok": False, "error": f"collect_ssh failed: {type(e).__name__}: {str(e)[:120]}"}
+    d_old = old.get("dockwatch") or {}
+    if d_old.get("ok") and now - old.get("_dwAt", 0) < 300:
+        st["dockwatch"], st["_dwAt"] = d_old, old["_dwAt"]
+    else:
+        st["dockwatch"], st["_dwAt"] = safe(collect_dockwatch), now
+    try:
+        st["tailnet"], st["_tsraw"] = collect_tailnet(old.get("tailnet") or {}, old.get("_tsraw") or {}, now)
+        st["tailnet"]["ok"] = True
+    except Exception as e:
+        st["tailnet"] = {"ok": False, "error": f"collect_tailnet failed: {type(e).__name__}: {str(e)[:120]}"}
+    # pqcheck: weekly, sooner when the targets/NPM image/OpenSSH/tailscale change or after a failure (hourly retry)
+    try:
+        pq_old = old.get("pqcheck") or {}
+        key = pq_key(pq_targets())
+        forced = "--pqcheck" in sys.argv
+        changed = bool(pq_old.get("ok")) and pq_old.get("_key") != key
+        due = now - old.get("_pqAt", 0) >= (PQ_EVERY if pq_old.get("ok") else PQ_RETRY)
+        if forced or changed or due:
+            def pqcheck():
+                return collect_pqcheck(key)
+            st["pqcheck"] = {**safe(pqcheck), "_key": key,
+                             "trigger": "manual" if forced else "software or targets changed" if changed else "schedule"}
+            st["_pqAt"] = now
+        else:
+            st["pqcheck"], st["_pqAt"] = pq_old, old["_pqAt"]
+        st["pqcheck"]["nextAt"] = st["_pqAt"] + (PQ_EVERY if st["pqcheck"].get("ok") else PQ_RETRY)
+    except Exception as e:
+        st["pqcheck"] = {"ok": False, "error": f"pqcheck scheduling failed: {type(e).__name__}: {str(e)[:120]}"}
+    # Geo map: separate file, rebuilt every GEO_EVERY s (parses ~30 days of logs)
+    try:
+        age = now - os.path.getmtime(GEO_OUT)
+    except OSError:
+        age = None
+    if age is None or age >= GEO_EVERY:
+        try:
+            geo = {"ok": True, **collect_geo()}
+        except Exception as e:
+            geo = {"ok": False, "error": f"collect_geo failed: {type(e).__name__}: {str(e)[:120]}", "generatedAt": now}
+        gt = GEO_OUT + ".tmp"
+        with open(gt, "w") as f:
+            json.dump(geo, f, separators=(",", ":"))
+        os.chmod(gt, 0o644)
+        os.replace(gt, GEO_OUT)
+    tmp = OUT + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(st, f)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, OUT)
+
+
+if __name__ == "__main__":
+    import fcntl
+    os.makedirs(OUT_DIR, exist_ok=True)
+    # One run at a time: a manual run (e.g. --pqcheck) racing the minute timer could otherwise write stale data last.
+    with open(os.path.join(OUT_DIR, ".lock"), "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        main()

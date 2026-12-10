@@ -1,0 +1,13 @@
+[Unit]
+Description=Host input firewall (nft table inet hostfw)
+After=network-pre.target
+Before=network-online.target docker.service tailscaled.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/nftables-hostfw.nft
+ExecStop=/usr/sbin/nft delete table inet hostfw
+
+[Install]
+WantedBy=multi-user.target

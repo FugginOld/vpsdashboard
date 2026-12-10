@@ -1,0 +1,6 @@
+{
+  "_comment": "TCP ports this server's tag (e.g. tag:vps) may reach on each tailnet peer, mirroring the grants in your tailnet policy. Peers not listed are expected to allow nothing. Edit this whenever a grant changes. Installed as /etc/vpsdash-netaudit/expected.json.",
+  "peers": {
+    "100.x.y.z": {"name": "home-server", "tcp": [8096, 32400]}
+  }
+}

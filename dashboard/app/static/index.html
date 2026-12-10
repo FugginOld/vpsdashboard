@@ -1,0 +1,1773 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#191919" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="__SITE_NAME__">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>__SITE_NAME__ Dashboard</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10); --wash: rgba(11,11,11,0.04);
+  --s1: #257de0; --s2: #f47230; --s3: #00b894;
+  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.05);
+    --s1: #338ced; --s2: #e76624; --s3: #00a888;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+  --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.05);
+  --s1: #338ced; --s2: #e76624; --s3: #00a888;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  padding: 16px max(16px, env(safe-area-inset-left, 0px)); border-bottom: 1px solid var(--border); background: var(--surface); }
+header h1 { font-size: 18px; margin: 0; font-weight: 650; }
+header .meta { color: var(--ink-2); font-size: 13px; }
+header .spacer { flex: 1; }
+button, select, input { font: inherit; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+button { cursor: pointer; }
+button:hover { background: var(--wash); }
+button:focus-visible, input:focus-visible, tr:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+button[aria-pressed="true"] { font-weight: 650; box-shadow: inset 0 0 0 1px var(--ink-2); }
+main { max-width: 1320px; margin: 0 auto; padding: 20px max(16px, env(safe-area-inset-left, 0px)) 48px; }
+.filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+.filters .label { color: var(--ink-2); font-size: 13px; margin-right: 4px; }
+.banner { display: none; margin-bottom: 16px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface); font-size: 13px; }
+.banner.show { display: flex; flex-direction: column; gap: 4px; }
+.grid { display: grid; gap: 16px; grid-template-columns: repeat(12, 1fr); }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; min-width: 0; }
+.card h2 { font-size: 14px; font-weight: 650; margin: 0 0 2px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.card .sub { color: var(--ink-2); font-size: 12px; margin: 0 0 12px; }
+.src { font-size: 11px; font-weight: 500; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--ink-2); }
+.src.snap { border-style: dashed; }
+.c2 { grid-column: span 2; } .c4 { grid-column: span 4; } .c5 { grid-column: span 5; } .c6 { grid-column: span 6; }
+.c7 { grid-column: span 7; } .c8 { grid-column: span 8; } .c12 { grid-column: span 12; }
+@media (max-width: 1100px) { .c2 { grid-column: span 4; } .c4,.c5,.c6,.c7,.c8 { grid-column: span 12; } }
+@media (max-width: 640px) { .c2 { grid-column: span 6; } }
+.tile .k { color: var(--ink-2); font-size: 12px; }
+.tile .v { font-size: 26px; font-weight: 650; margin: 2px 0; }
+.tile .d { font-size: 12px; color: var(--ink-2); min-height: 18px; }
+.meter { height: 6px; background: var(--grid); border-radius: 3px; margin-top: 8px; overflow: hidden; }
+.meter > i { display: block; height: 100%; width: 0; background: var(--s1); border-radius: 3px; transition: width .4s; }
+.status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
+.status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
+.status.good { --c: var(--good); } .status.warn { --c: var(--warning); } .status.bad { --c: var(--critical); } .status.off { --c: var(--axis); }
+.banner .status { white-space: normal; }
+.legend { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.legend button { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 8px; }
+.legend button i { width: 14px; height: 2px; background: var(--c); border-radius: 1px; }
+.legend button[aria-pressed="false"] { opacity: .45; }
+.legend button[aria-pressed="false"] i { background: var(--axis); }
+svg { display: block; width: 100%; overflow: visible; }
+svg text { fill: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+svg .grid line { stroke: var(--grid); }
+svg .base { stroke: var(--axis); }
+.empty { color: var(--ink-2); font-size: 13px; padding: 24px 0; text-align: center; }
+.scroll { overflow-x: auto; }
+.scroll table { min-width: 560px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; font-weight: 600; color: var(--ink-2); font-size: 12px; padding: 6px 8px;
+  border-bottom: 1px solid var(--border); white-space: nowrap; }
+#svc th { cursor: pointer; user-select: none; }
+th[data-num], td[data-num] { text-align: right; font-variant-numeric: tabular-nums; }
+th .arr { opacity: .6; }
+td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+#svc tbody tr { cursor: pointer; }
+#svc tbody tr:hover { background: var(--wash); }
+#svc tbody tr.sel { background: var(--wash); box-shadow: inset 3px 0 0 var(--s1); }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border); color: var(--ink-2); margin-right: 4px; }
+.tag.public { border-color: var(--s2); color: var(--ink); }
+.muted { color: var(--ink-2); }
+.detail { display: none; margin-top: 12px; padding: 12px; border-radius: 8px; background: var(--wash); }
+.detail.open { display: block; }
+.detail dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+.detail dt { color: var(--ink-2); }
+.detail dd { margin: 0; overflow-wrap: anywhere; }
+.detail a { color: var(--s1); }
+#tip { position: fixed; pointer-events: none; z-index: 10; background: var(--surface); color: var(--ink);
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px;
+  box-shadow: 0 4px 16px rgba(0,0,0,.15); display: none; min-width: 140px; }
+#tip .t { color: var(--ink-2); margin-bottom: 4px; }
+#tip .r { display: flex; align-items: center; gap: 8px; }
+#tip .r i { width: 12px; height: 2px; background: var(--c); }
+#tip .r b { font-variant-numeric: tabular-nums; min-width: 48px; }
+#tip .r span { color: var(--ink-2); }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.row:last-child { border-bottom: 0; }
+.row .r { display: flex; gap: 12px; font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: 12px; white-space: nowrap; }
+.tablev { display: none; } .show-table .tablev { display: table; } .show-table .chartv { display: none; }
+.topo text { font-size: 12px; }
+.topo .node rect { fill: var(--surface); stroke: var(--axis); }
+.topo .node text { fill: var(--ink); }
+.topo .node .s { fill: var(--ink-2); font-size: 11px; }
+.topo .edge { stroke: var(--axis); stroke-width: 1.5; fill: none; marker-end: url(#arrow); }
+.topo .edge.pub { stroke: var(--s2); }
+.topo .edge.ts { stroke: var(--s1); stroke-dasharray: 5 4; }
+.tn { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; }
+.tn-bar { display: flex; gap: 8px 14px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; font-size: 12px; color: var(--ink-2); }
+.tn-bar .sp { flex: 1; }
+.tn-bar button { font-size: 12px; padding: 3px 9px; }
+.tn-key i { display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; background: var(--c); }
+.tn-fig { position: relative; height: 440px; border-radius: 10px; background: var(--wash); touch-action: manipulation; }
+.tn-fig > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tn-fig svg text { font-size: 12px; fill: var(--ink-2); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+.tn-fig svg .nm { fill: var(--ink); font-weight: 650; font-size: 13px; }
+.tn-fig svg .node { cursor: pointer; outline: none; }
+.tn-fig svg .node rect { fill: var(--surface); stroke: var(--border); }
+.tn-fig svg .node.hub rect { stroke: var(--s1); stroke-width: 2; }
+.tn-fig svg .node:focus-visible rect, .tn-fig svg .node.sel rect { stroke: var(--ink); stroke-width: 2; }
+.tn-fig svg .lnk { cursor: pointer; }
+.tn-fig svg .node.net rect { stroke-dasharray: 4 3; }
+.tn-panel { border: 1px solid var(--border); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.tn-panel h3 { margin: 0; font-size: 15px; font-weight: 650; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.tn-rates { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.tn-rates .k { font-size: 12px; color: var(--ink-2); }
+.tn-rates .v { font-size: 22px; font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tn-spark { height: 56px; }
+.tn-panel dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 13px; }
+.tn-panel dt { color: var(--ink-2); } .tn-panel dd { margin: 0; overflow-wrap: anywhere; }
+.tn-panel .tag { margin-bottom: 3px; }
+.tn-panel h4 { margin: 4px 0 0; font-size: 12px; font-weight: 600; color: var(--ink-2); display: flex; justify-content: space-between; gap: 8px; }
+.tn-svc { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 3px 12px; font-size: 13px; align-items: baseline; }
+.tn-svc .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tn-svc .n small { color: var(--ink-2); font-size: 11px; margin-left: 4px; }
+.tn-svc .r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tn-svc .bar { grid-column: 1 / -1; height: 3px; border-radius: 2px; background: var(--grid); margin: -1px 0 3px; overflow: hidden; }
+.tn-svc .bar i { display: block; height: 100%; background: var(--s1); }
+.tn-svc .muted { color: var(--ink-2); }
+#peers tbody tr { cursor: pointer; }
+#peers tbody tr:hover, #peers tbody tr.sel { background: var(--wash); }
+#peers tbody tr.sel { box-shadow: inset 3px 0 0 var(--s1); }
+@media (max-width: 900px) { .tn { grid-template-columns: minmax(0, 1fr); } }
+.geo-fig { position: relative; border-radius: 10px; background: var(--wash); overflow: hidden; }
+.geo-fig svg { display: block; width: 100%; height: auto; overflow: hidden; }
+.geo-fig .land path { fill: var(--surface); stroke: var(--axis); stroke-width: .5; vector-effect: non-scaling-stroke; }
+.geo-fig .pt { cursor: pointer; }
+.geo-fig { align-self: start; cursor: grab; user-select: none; -webkit-user-select: none; touch-action: pan-y; }
+.geo-fig.dragging { cursor: grabbing; }
+.geo-zoom { position: absolute; top: 8px; right: 8px; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.geo-zoom button { width: 30px; height: 30px; padding: 0; border: 0; border-radius: 0; font-size: 17px; line-height: 1; background: var(--surface); color: var(--ink); cursor: pointer; }
+.geo-zoom button + button { border-top: 1px solid var(--border); }
+.geo-zoom button:hover { background: var(--wash); } .geo-zoom button:disabled { color: var(--axis); cursor: default; }
+.geo-zl { position: absolute; left: 8px; bottom: 6px; font-size: 11px; color: var(--ink-2); pointer-events: none; }
+@media (max-width: 640px) { .geo-zoom button { width: 36px; height: 36px; } }
+.geo-fig .pt.sel circle { stroke: var(--ink); stroke-width: 2; }
+.geo-fig .mk text { font-size: 11px; font-weight: 650; fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.geo-chip { display: inline-flex; align-items: center; gap: 6px; }
+.geo-chip i { width: 10px; height: 10px; border-radius: 50%; background: var(--c); display: inline-block; }
+.geo-chip[aria-pressed="false"] { opacity: .45; }
+.geo-chip[aria-pressed="false"] i { background: none; border: 1.5px solid var(--c); }
+.geo-tbl { width: 100%; font-size: 13px; border-collapse: collapse; }
+.geo-tbl td, .geo-tbl th { padding: 3px 4px; text-align: left; } .geo-tbl [data-num] { text-align: right; font-variant-numeric: tabular-nums; }
+.geo-tbl th { font-size: 11px; font-weight: 600; color: var(--ink-2); }
+.geo-tbl tr.click { cursor: pointer; } .geo-tbl tr.click:hover td { background: var(--wash); }
+.geo-ips { display: flex; flex-direction: column; gap: 6px; font-size: 12px; max-height: 300px; overflow-y: auto; }
+.geo-ips .ip { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; border-top: 1px solid var(--grid); padding-top: 5px; }
+.geo-ips .ip .mono { font-weight: 600; }
+@media (max-width: 640px) { .tn-fig { height: 360px; } }
+footer { color: var(--ink-2); font-size: 12px; margin-top: 24px; }
+.grid { grid-auto-flow: row dense; }
+.kpis { margin-bottom: 4px; }
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); margin: 20px 0 14px; overflow-x: auto; scrollbar-width: none; }
+.tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 9px 14px; color: var(--ink-2);
+  font-weight: 600; display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+.tabs button:hover { color: var(--ink); background: var(--wash); }
+.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--s1); }
+.tabs button.drop { background: var(--wash); outline: 2px dashed var(--s1); outline-offset: -2px; }
+.tabs .badge { font-style: normal; font-size: 11px; line-height: 18px; min-width: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--critical); color: #fff; display: none; text-align: center; }
+.tabs .badge.on { display: inline-block; }
+.grid.panel[hidden] { display: none; }
+@media (max-width: 640px) {
+  .kpis { gap: 8px; } .kpis .c2 { grid-column: span 4; } .kpis .card { padding: 10px; }
+  .kpis .tile .v { font-size: 19px; } .kpis .tile .k, .kpis .tile .d { font-size: 11px; } .kpis .grip { top: 4px; right: 4px; }
+}
+.fgrp { display: inline-flex; gap: 8px; align-items: center; margin-right: 12px; }
+.fgrp[hidden] { display: none; }
+.card { position: relative; }
+.card h2 { padding-right: 26px; }
+.tile .k { padding-right: 22px; }
+.grip { position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px;
+  color: var(--ink-2); opacity: .35; cursor: grab; touch-action: none; user-select: none; font-size: 15px; line-height: 1; }
+.card:hover .grip, .grip:focus-visible { opacity: 1; }
+.grip:hover { background: var(--wash); }
+.grip:focus-visible { outline: 2px solid var(--s1); }
+.card.dragging { outline: 2px dashed var(--s1); outline-offset: 2px; box-shadow: 0 8px 28px rgba(0,0,0,.18); }
+body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select: none; }
+#stAll { display: none; border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; background: none; }
+.tabs .ico { display: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.tabs .short { display: none; }
+.tabs button { position: relative; }
+td .sub2 { color: var(--ink-2); font-size: 11px; margin-top: 2px; }
+.xscroll { overflow-x: auto; }
+@media (max-width: 640px) {
+  header { padding: 10px 12px; padding-top: max(10px, env(safe-area-inset-top)); gap: 8px; }
+  header h1 { font-size: 17px; }
+  #hostmeta { display: none; }
+  header .src-pill { display: none; }
+  header.expanded .src-pill { display: inline-flex; }
+  header.expanded #hostmeta { display: block; width: 100%; order: 9; }
+  #stAll { display: inline-flex; }
+  #updated { font-size: 11px; }
+  #live, #theme { padding: 5px 9px; font-size: 13px; }
+  main { padding: 12px 10px calc(84px + env(safe-area-inset-bottom)); }
+  .grid { gap: 10px; }
+  .card { padding: 12px; border-radius: 10px; }
+  .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; margin: 0; gap: 0; justify-content: space-around;
+    background: var(--surface); border-top: 1px solid var(--border); border-bottom: 0;
+    padding: 2px 4px calc(2px + env(safe-area-inset-bottom)); box-shadow: 0 -4px 16px rgba(0,0,0,.12); }
+  .tabs button { flex: 1; flex-direction: column; gap: 2px; font-size: 11px; padding: 7px 2px 6px; border-bottom: 0; border-top: 2px solid transparent; }
+  .tabs button[aria-selected="true"] { border-top-color: var(--s1); color: var(--s1); }
+  .tabs .ico { display: block; }
+  .tabs .long { display: none; } .tabs .short { display: inline; }
+  .tabs .badge { position: absolute; top: 3px; left: calc(50% + 6px); }
+  .filters { gap: 6px; margin-bottom: 10px; }
+  .filters .label { display: none; }
+  .fgrp { margin-right: 0; flex-wrap: wrap; }
+  #search { width: 100% !important; }
+  #tableToggle { display: none; }
+  .scroll table { min-width: 0; }
+  td, th { padding: 6px 5px; }
+  td { overflow-wrap: anywhere; }
+  td[data-num], th[data-num] { white-space: nowrap; overflow-wrap: normal; }
+  #svc th:nth-child(3), #svc td:nth-child(3), #svc th:nth-child(6), #svc td:nth-child(6),
+  #peers th:nth-child(2), #peers td:nth-child(2), #peers th:nth-child(3), #peers td:nth-child(3),
+  #errTable th:nth-child(5), #errTable td:nth-child(5),
+  #pqcheck th:nth-child(3), #pqcheck td:nth-child(3) { display: none; }
+  .row { font-size: 12.5px; }
+  #tip { max-width: calc(100vw - 16px); }
+}
+.sect { font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-2); margin: 14px 0 2px; }
+.sect:first-child { margin-top: 0; }
+.row .v { text-align: right; white-space: normal; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 6px 0; }
+.mini { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 4px; }
+.mini .n { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.mini .k { color: var(--ink-2); font-size: 12px; }
+details { font-size: 12px; margin-top: 4px; }
+details summary { cursor: pointer; color: var(--ink-2); padding: 4px 0; }
+details table td, details table th { padding: 4px 6px; }
+td.bad { color: var(--critical); font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>__SITE_NAME__</h1>
+  <span class="meta" id="hostmeta"></span>
+  <span class="spacer"></span>
+  <button class="status off" id="stAll" aria-expanded="false" title="Show each data source">sources</button>
+  <span class="status off src-pill" id="stBeszel">Beszel</span>
+  <span class="status off src-pill" id="stKuma">Uptime Kuma</span>
+  <span class="status off src-pill" id="stNpm">NPM logs</span>
+  <span class="status off src-pill" id="stCs">CrowdSec</span>
+  <span class="status off src-pill" id="stTs">Tailscale</span>
+  <span class="status off src-pill" id="stBk">Backup</span>
+  <span class="status off src-pill" id="stHost">Host</span>
+  <span class="meta" id="updated">connecting…</span>
+  <button id="live" aria-pressed="true" title="Pause or resume polling">● Live</button>
+  <button id="theme" title="Toggle theme">Theme</button>
+</header>
+
+<main>
+  <div class="banner" id="banner"></div>
+
+  <div class="filters" id="filters">
+    <span class="fgrp" data-tabs="traffic"><span class="label">Traffic range</span>
+    <div class="seg" id="range">
+      <button data-range="24h">24 h</button>
+      <button data-range="7">7 days</button>
+      <button data-range="14" aria-pressed="true">14 days</button>
+    </div></span>
+    <span class="fgrp" data-tabs="system"><span class="label">History</span>
+    <div class="seg" id="hist">
+      <button data-hist="1h" aria-pressed="true">1 h</button>
+      <button data-hist="7d">7 days</button>
+      <button data-hist="30d">30 days</button>
+    </div></span>
+    <span class="fgrp" data-tabs="system"><span class="label">Services</span>
+    <input id="search" type="search" placeholder="Filter services…" style="width:200px"></span>
+    <span class="spacer" style="flex:1"></span>
+    <button id="tableToggle" aria-pressed="false">Show data tables</button>
+    <button id="resetLayout" title="Put every card back in its default tab and position">Reset layout</button>
+  </div>
+
+  <div id="root">
+    <div data-card="t-cpu" class="card tile c2 live"><div class="k">CPU</div><div class="v" id="cpuv">—</div>
+      <div class="d" id="cpud">Beszel · 1 min avg</div><div class="meter"><i id="cpum"></i></div></div>
+    <div data-card="t-mem" class="card tile c2 live"><div class="k">Memory used</div><div class="v" id="memv">—</div>
+      <div class="d" id="memd"></div><div class="meter"><i id="memm"></i></div></div>
+    <div data-card="t-disk" class="card tile c2 live"><div class="k">Disk /dev/vda1</div><div class="v" id="diskv">—</div>
+      <div class="d" id="diskd"></div><div class="meter"><i id="diskm"></i></div></div>
+    <div data-card="t-mon" class="card tile c2 live"><div class="k">Monitors up</div><div class="v" id="monv">—</div>
+      <div class="d" id="mond"></div></div>
+    <div data-card="t-req" class="card tile c2 live"><div class="k">Public requests · 24 h</div><div class="v" id="reqv">—</div>
+      <div class="d" id="reqd"></div></div>
+    <div data-card="t-ban" class="card tile c2 live"><div class="k">Active CrowdSec bans</div><div class="v" id="banv">—</div>
+      <div class="d" id="band"></div></div>
+
+    <div data-card="maint" class="card c4 live">
+      <h2>Maintenance <span class="src">host · 1 min</span></h2>
+      <p class="sub">Reboots, pending updates and unattended-upgrades. Only Debian-Security installs itself; the rest is manual.</p>
+      <div id="maint"><div class="empty">Waiting for host status…</div></div>
+    </div>
+    <div data-card="prot" class="card c4 live">
+      <h2>Protection <span class="src">host · 1 min</span></h2>
+      <p class="sub">Are the firewall, CrowdSec and the key services actually running?</p>
+      <div id="prot"><div class="empty">Waiting for host status…</div></div>
+    </div>
+    <div data-card="ssh" class="card c4 live">
+      <h2>SSH logins <span class="src">journal · 1 min</span></h2>
+      <p class="sub" id="sshSub">Successful logins (last 7 days) and failed attempts (last 24 h)</p>
+      <div id="ssh"><div class="empty">Waiting for host status…</div></div>
+    </div>
+
+    <div data-card="exposure" class="card c6 live">
+      <h2>Public exposure <span class="src">host · 1 min</span></h2>
+      <p class="sub">What the internet can reach, worked out from hostfw, Docker-published ports and listening sockets. Expected: 22, 80, 443 and UDP 41641.</p>
+      <div id="exposure"><div class="empty">Waiting for host status…</div></div>
+    </div>
+    <div data-card="geomap" class="card c12 live">
+      <h2>Where traffic comes from <span class="src">NPM logs · sshd · CrowdSec · 10 min</span></h2>
+      <p class="sub" id="geoSub">Every public source address in the logs CrowdSec reads, placed by MaxMind GeoLite2.</p>
+      <div class="tn-bar">
+        <span role="group" aria-label="Time window" id="geoWin"><button data-w="24h" aria-pressed="false">24 h</button> <button data-w="7d" aria-pressed="true">7 d</button> <button data-w="30d" aria-pressed="false">30 d</button></span>
+        <span role="group" aria-label="Jump to region" id="geoRegion"><button data-r="world" aria-pressed="true">World</button> <button data-r="na" aria-pressed="false">N. America</button> <button data-r="eu" aria-pressed="false">Europe</button> <button data-r="as" aria-pressed="false">Asia</button></span>
+        <span class="sp"></span>
+        <span role="group" aria-label="Show categories" id="geoCls"></span>
+      </div>
+      <div class="tn">
+        <div class="geo-fig" id="geoMap"><div id="geoSvg"><div class="empty">Loading map…</div></div>
+          <div class="geo-zoom" role="group" aria-label="Zoom"><button data-z="in" aria-label="Zoom in" title="Zoom in">+</button><button data-z="out" aria-label="Zoom out" title="Zoom out">−</button><button data-z="reset" aria-label="Show the whole world" title="Whole world">⟲</button></div>
+          <div class="geo-zl" id="geoZl" aria-live="polite"></div></div>
+        <aside class="tn-panel" id="geoPanel" aria-live="polite"></aside>
+      </div>
+      <p class="sub" style="margin:8px 0 0">One dot per area (0.5° grid), sized by the number of addresses and coloured by the worst thing they did. Locations are city-level estimates, often off by tens of km (mobile carriers by hundreds). Addresses on CrowdSec's community blocklist are dropped by the firewall before they reach any log, so they are not shown. IP geolocation: MaxMind GeoLite2. Map: Natural Earth.</p>
+    </div>
+
+    <div data-card="pqcheck" class="card c6 live">
+      <h2>Post-quantum key exchange <span class="src">pqcheck · weekly</span></h2>
+      <p class="sub">What a current client negotiates with sshd, every public NPM host and the tailnet dashboard. Re-checked weekly and whenever NPM's image, OpenSSH, Tailscale or the host list changes.</p>
+      <div id="pqcheck"><div class="empty">Waiting for host status…</div></div>
+    </div>
+    <div data-card="netaudit" class="card c6 live">
+      <h2>Tailnet grant audit <span class="src">nmap · 6 h</span></h2>
+      <p class="sub">Full TCP scan of every online tailnet peer from this VPS (tag:vps). Any port that answers and is not in the grants is drift.</p>
+      <div id="netaudit"><div class="empty">Waiting for host status…</div></div>
+    </div>
+    <div data-card="cpu" class="card c4 live">
+      <h2>CPU <span class="src">Beszel · live</span></h2>
+      <p class="sub" id="cpuSub">% of 4 vCPU, 1-minute samples, last hour</p>
+      <div class="chartv"><svg id="cpuChart" height="200"></svg></div>
+      <table class="tablev" id="cpuTable"></table>
+    </div>
+    <div data-card="mem" class="card c4 live">
+      <h2>Memory <span class="src">Beszel · live</span></h2>
+      <p class="sub" id="memSub">% used, 1-minute samples, last hour</p>
+      <div class="chartv"><svg id="memChart" height="200"></svg></div>
+      <table class="tablev" id="memHistTable"></table>
+    </div>
+    <div data-card="disk" class="card c4 live">
+      <h2>Disk used <span class="src">Beszel · live</span></h2>
+      <p class="sub" id="diskSub">GB used on /dev/vda1, last hour</p>
+      <div class="chartv"><svg id="diskChart" height="200"></svg></div>
+      <table class="tablev" id="diskTable"></table>
+    </div>
+
+    <div data-card="services" class="card c8 live">
+      <h2>Services <span class="src">Beszel · live</span></h2>
+      <p class="sub">Click a column to sort and a row for details. "Not reported" means the container is missing from Beszel's latest sample.</p>
+      <div class="scroll"><table id="svc">
+        <thead><tr>
+          <th data-k="name">Service <span class="arr"></span></th>
+          <th data-k="status">Status <span class="arr"></span></th>
+          <th data-k="expose">Exposure <span class="arr"></span></th>
+          <th data-k="cpu" data-num>CPU <span class="arr"></span></th>
+          <th data-k="mem" data-num>Memory <span class="arr"></span></th>
+          <th data-k="net" data-num>Net <span class="arr"></span></th>
+        </tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <div class="detail" id="detail"></div>
+    </div>
+
+    <div data-card="monitors" class="card c4 live">
+      <h2>Monitors <span class="src">Uptime Kuma · live</span></h2>
+      <p class="sub">Status, response time and certificate days left</p>
+      <div id="monitors"><div class="empty">Waiting for Uptime Kuma…</div></div>
+    </div>
+
+    <div data-card="bandwidth" class="card c6 live">
+      <h2>Bandwidth this month <span class="src">Beszel · 5 min</span></h2>
+      <p class="sub" id="bwSub">eth0 sent + received, estimated from Beszel's averages, against the plan's monthly cap</p>
+      <div id="bw"><div class="empty">Waiting for Beszel…</div></div>
+      <div class="chartv"><svg id="bwChart" height="170"></svg></div>
+      <table class="tablev" id="bwTable"></table>
+    </div>
+    <div data-card="nowplaying" class="card c6 live">
+      <h2>Now playing <span class="src">Plex + Jellyfin · live</span></h2>
+      <p class="sub" id="npSub">Current streams on the media server</p>
+      <div id="np"><div class="empty">Waiting for Plex and Jellyfin…</div></div>
+    </div>
+
+    <div data-card="requests" class="card c8 live">
+      <h2>Requests by public host <span class="src">NPM logs · live</span></h2>
+      <p class="sub" id="trafficSub">Click a host to hide it and rescale.</p>
+      <div class="legend" id="trafficLegend"></div>
+      <div class="chartv"><svg id="traffic" height="240"></svg></div>
+      <table class="tablev" id="trafficTable"></table>
+    </div>
+    <div data-card="scanner" class="card c4 live">
+      <h2>Unmatched / scanner traffic <span class="src">NPM logs · live</span></h2>
+      <p class="sub">Requests to NPM's fallback host (no matching domain): bots and IP scans. Uptime Kuma's own checks are left out of every traffic chart.</p>
+      <div class="chartv"><svg id="noise" height="240"></svg></div>
+      <table class="tablev" id="noiseTable"></table>
+    </div>
+
+    <div data-card="errors" class="card c7 live">
+      <h2>Errors by site <span class="src">NPM logs · live</span></h2>
+      <p class="sub" id="errSub">5xx means NPM got no good answer from home (502 = upstream unreachable over Tailscale). 4xx is mostly scanners and logged-out clients, so it's shown only as a share. Follows the traffic range.</p>
+      <div class="scroll"><table id="errTable"><thead><tr><th>Host</th><th data-num>Requests</th><th data-num>5xx</th><th data-num>5xx %</th><th data-num>4xx %</th></tr></thead><tbody></tbody></table></div>
+      <div class="chartv" style="margin-top:12px"><svg id="errChart" height="180"></svg></div>
+      <table class="tablev" id="errDataTable"></table>
+    </div>
+    <div data-card="dockwatch" class="card c5 live">
+      <h2>Dockwatch <span class="src">docker logs · 5 min</span></h2>
+      <p class="sub">Your auto-updater: daily checks, images it replaced, and how old each running image is.</p>
+      <div id="dw"><div class="empty">Waiting for host status…</div></div>
+    </div>
+
+    <div data-card="banscen" class="card c7 live">
+      <h2>Active bans by scenario <span class="src">CrowdSec · live</span></h2>
+      <p class="sub" id="bansSub">Local decisions (your server's own detections)</p>
+      <div class="chartv"><svg id="bans" height="230"></svg></div>
+      <table class="tablev" id="bansTable"></table>
+    </div>
+    <div data-card="banlist" class="card c5 live">
+      <h2>Current bans <span class="src">CrowdSec · live</span></h2>
+      <p class="sub">Most time left first (escalated repeat offenders on top)</p>
+      <div class="scroll" style="max-height:640px; overflow-y:auto"><table id="banList" style="min-width:0">
+        <thead><tr><th>IP</th><th>Scenario</th><th data-num>Expires in</th></tr></thead><tbody></tbody>
+      </table></div>
+    </div>
+
+    <div data-card="memctr" class="card c5 live">
+      <h2>Memory by container <span class="src">Beszel · live</span></h2>
+      <p class="sub">MB, latest sample</p>
+      <div class="chartv"><svg id="mem" height="200"></svg></div>
+      <table class="tablev" id="memTable"></table>
+    </div>
+
+    <div data-card="topology" class="card c7">
+      <h2>Traffic path</h2>
+      <p class="sub">Public traffic (orange) passes through the firewall and CrowdSec to NPM, then reaches home over Tailscale (blue, dashed).</p>
+      <div class="scroll"><svg class="topo" viewBox="0 0 700 230" style="min-width:560px" role="img" aria-label="Network topology">
+        <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="var(--axis)"/></marker></defs>
+        <path class="edge pub" d="M110,60 L170,60"/>
+        <path class="edge pub" d="M310,60 L370,60"/>
+        <path class="edge ts" d="M510,50 L560,30"/>
+        <path class="edge ts" d="M510,70 L560,110"/>
+        <path class="edge ts" d="M110,190 L170,190"/>
+        <path class="edge" d="M310,190 L370,190"/>
+        <g class="node"><rect x="10" y="35" width="100" height="50" rx="8"/><text x="60" y="57" text-anchor="middle">Internet</text><text class="s" x="60" y="73" text-anchor="middle">:80 / :443</text></g>
+        <g class="node"><rect x="170" y="35" width="140" height="50" rx="8"/><text x="240" y="57" text-anchor="middle">hostfw + CrowdSec</text><text class="s" x="240" y="73" text-anchor="middle">nftables</text></g>
+        <g class="node"><rect x="370" y="35" width="140" height="50" rx="8"/><text x="440" y="57" text-anchor="middle">Nginx Proxy Mgr</text><text class="s" x="440" y="73" text-anchor="middle">proxy hosts · TLS</text></g>
+        <g class="node"><rect x="560" y="5" width="130" height="50" rx="8"/><text x="625" y="27" text-anchor="middle">home server</text><text class="s" x="625" y="43" text-anchor="middle">plex · jellyfin</text></g>
+        <g class="node"><rect x="560" y="90" width="130" height="50" rx="8"/><text x="625" y="112" text-anchor="middle">other peers</text><text class="s" x="625" y="128" text-anchor="middle">via tailnet</text></g>
+        <g class="node"><rect x="10" y="165" width="100" height="50" rx="8"/><text x="60" y="187" text-anchor="middle">You (tailnet)</text><text class="s" x="60" y="203" text-anchor="middle">desktop · phone</text></g>
+        <g class="node"><rect x="170" y="165" width="140" height="50" rx="8"/><text x="240" y="187" text-anchor="middle">tailscale serve</text><text class="s" x="240" y="203" text-anchor="middle">5 admin UIs</text></g>
+        <g class="node"><rect x="370" y="165" width="140" height="50" rx="8"/><text x="440" y="187" text-anchor="middle">Admin UIs</text><text class="s" x="440" y="203" text-anchor="middle">127.0.0.1 only</text></g>
+      </svg></div>
+    </div>
+
+    <div data-card="tailnet" class="card c12 live">
+      <h2>Tailnet map <span class="src">Tailscale · every 5 s</span></h2>
+      <p class="sub" id="tnSub">Every device that talks to this VPS over Tailscale, plus public visitors to the NPM sites. Line thickness follows throughput.</p>
+      <div class="tn-bar">
+        <span role="group" aria-label="Link labels" id="tnMode"><button aria-pressed="true" data-m="rate">Live rate</button> <button aria-pressed="false" data-m="total">Since tailscaled start</button></span>
+        <span class="sp"></span>
+        <span class="tn-key"><i style="--c:var(--s1)"></i>Received by VPS</span>
+        <span class="tn-key"><i style="--c:var(--s3)"></i>Sent by VPS</span>
+        <span class="tn-key"><i style="--c:var(--axis)"></i>Idle or offline</span>
+        <span class="tn-key"><i style="--c:var(--s3);height:0;border-top:3px dotted var(--s3);background:none"></i>Internet client via NPM</span>
+      </div>
+      <div class="tn">
+        <div class="tn-fig" id="tnFig"><svg id="tnSvg" role="img" aria-label="Tailnet map with this server in the centre"></svg></div>
+        <aside class="tn-panel" id="tnPanel" aria-live="polite"></aside>
+      </div>
+    </div>
+
+    <div data-card="peers" class="card c8 live">
+      <h2>Tailscale peers <span class="src">Tailscale · live</span></h2>
+      <p class="sub" id="peersSub">Devices on your tailnet. Traffic is counted since tailscaled last started on this VPS.</p>
+      <div class="scroll"><table id="peers">
+        <thead><tr><th>Device</th><th>Tailscale IP</th><th>OS</th><th>Connection</th><th data-num>Received</th><th data-num>Sent</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
+    <div data-card="backup" class="card c4 live">
+      <h2>Backups <span class="src">restic · nightly</span></h2>
+      <p class="sub">Encrypted restic snapshots to an append-only rest-server over Tailscale, nightly. The receiver only accepts new snapshots, so this server can't delete old ones.</p>
+      <div id="backup"><div class="empty">Waiting for backup status…</div></div>
+    </div>
+  </div>
+
+  <footer>The page polls the dashboard backend every 15 s. The backend caches Beszel and Uptime Kuma for 10 s, Tailscale and host status for 15 s, CrowdSec for 30 s, the NPM logs for 60 s and the 7/30-day history for 5 min. The tailnet map polls its own endpoint every 5 s while it is on screen; the backend samples Tailscale's per-peer byte counters every 5 s and keeps 10 min of rates in memory. Bandwidth is estimated every 5 min and Plex/Jellyfin sessions refresh every 15 s. Host status comes from <span class="mono">vpsdash-hoststatus.timer</span> (root, every minute; apt is rechecked every 10 min and Dockwatch every 5 min). The tailnet map's per-service split comes from counters in the nft table <span class="mono">inet tsacct</span> on <span class="mono">tailscale0</span> (counts only, no blocking), and latency from <span class="mono">tailscale ping</span>, both read by the host status timer every minute (phones every 10 min). The traffic-source map is rebuilt every 10 min by the same timer from 30 days of NPM logs, the sshd journal and CrowdSec alerts. The tailnet grant audit runs from <span class="mono">vpsdash-netaudit.timer</span> (root, nmap, every 6 h).</footer>
+</main>
+
+<div id="tip" role="tooltip"></div>
+
+<script>
+// ---------- Static metadata & snapshot data ----------
+// Site config is injected by server.py (SITE_NAME env + services.json); see dashboard/services.example.json
+const SITE = /*SITE_CONFIG*/{};
+const SITE_NAME = SITE.name || location.hostname;
+const SERVICES = SITE.services || [];
+const fmtDay = d => d.toLocaleDateString('en-US', {month: 'short', day: 'numeric'});
+const fmtTime = d => d.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'});
+const fmtHour = d => d.toLocaleTimeString('en-US', {hour: 'numeric'});
+const dayOf = iso => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
+const HOST_COLORS = ['--s1', '--s2', '--s3'];  // fixed slot order; a host keeps its slot by its position in NPM's config
+
+// ---------- Helpers ----------
+const $ = s => document.querySelector(s);
+const NS = 'http://www.w3.org/2000/svg';
+const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const nf = (n, d = 0) => Number(n).toLocaleString('en-US', {maximumFractionDigits: d, minimumFractionDigits: d});
+const num = v => (typeof v === 'number' && isFinite(v)) ? v : null;
+function niceMax(v) { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)); const m = v / p;
+  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p; }
+const short = n => n >= 1000 ? +(n / 1000).toFixed(1) + 'k' : String(+n.toFixed(1));
+const setText = (sel, t) => { $(sel).textContent = t; };
+const setMeter = (sel, pct) => { $(sel).style.width = Math.max(0, Math.min(100, pct || 0)) + '%'; };
+const pdate = s => new Date(String(s).replace(' ', 'T'));
+function rate(mbps) { if (mbps == null) return '—';
+  return mbps >= 1 ? nf(mbps, 1) + ' MB/s' : nf(mbps * 1024, 0) + ' KB/s'; }
+function dur(sec) { if (sec == null) return '—'; const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600);
+  return d ? `${d} d ${h} h` : `${h} h ${Math.floor(sec % 3600 / 60)} m`; }
+
+function h(tag, props, ...kids) { const e = document.createElement(tag);
+  for (const k in (props || {})) { if (k === 'class') e.className = props[k]; else if (k === 'text') e.textContent = props[k]; else e.setAttribute(k, props[k]); }
+  kids.flat().forEach(k => k != null && e.append(k instanceof Node ? k : String(k))); return e; }
+function ago(t) { if (!t) return 'never'; const ms = typeof t === 'number' ? (t < 1e12 ? t * 1000 : t) : Date.parse(t);
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  return s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${nf(s / 3600, s < 36000 ? 1 : 0)} h ago` : `${Math.round(s / 86400)} d ago`; }
+const whenShort = t => t ? new Date(t).toLocaleString('en-US', {weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : '—';
+const krow = (box, k, v, cls) => { const val = h('span', {class: 'v' + (cls ? ' status ' + cls : '')}); if (v instanceof Node) val.append(v); else val.textContent = v;
+  box.append(h('div', {class: 'row'}, h('span', {class: 'muted', text: k}), val)); };
+const emptyBox = (box, msg) => box.replaceChildren(h('div', {class: 'empty', text: msg}));
+const tip = $('#tip');
+function showTip(evt, title, rows) {
+  tip.replaceChildren();
+  const t = document.createElement('div'); t.className = 't'; t.textContent = title; tip.appendChild(t);
+  rows.forEach(([color, val, label]) => {
+    const r = document.createElement('div'); r.className = 'r';
+    const i = document.createElement('i'); i.style.setProperty('--c', color);
+    const b = document.createElement('b'); b.textContent = val;
+    const s = document.createElement('span'); s.textContent = label;
+    r.append(i, b, s); tip.appendChild(r);
+  });
+  tip.style.display = 'block';
+  tip.style.left = Math.min(evt.clientX + 14, innerWidth - tip.offsetWidth - 8) + 'px';
+  tip.style.top = Math.min(evt.clientY + 14, innerHeight - tip.offsetHeight - 8) + 'px';
+}
+let touchTip = false;
+const hideTip = () => { if (!touchTip) tip.style.display = 'none'; };
+const onHover = (node, fn) => { node.addEventListener('pointermove', fn); node.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') fn(e); }); };
+document.addEventListener('pointerdown', e => { touchTip = e.pointerType !== 'mouse';
+  if (touchTip && !e.target.closest('svg')) tip.style.display = 'none'; }, true);
+addEventListener('scroll', () => { if (touchTip) tip.style.display = 'none'; }, {passive: true});
+
+function fillTable(table, head, rows) {
+  table.replaceChildren();
+  const tr = document.createElement('tr');
+  head.forEach((h, i) => { const th = document.createElement('th'); th.textContent = h; if (i) th.dataset.num = ''; tr.appendChild(th); });
+  const thead = document.createElement('thead'); thead.appendChild(tr); table.appendChild(thead);
+  const tb = document.createElement('tbody');
+  rows.forEach(r => { const tr = document.createElement('tr'); r.forEach((c, i) => {
+    const td = document.createElement('td'); td.textContent = c; if (i) td.dataset.num = ''; tr.appendChild(td); }); tb.appendChild(tr); });
+  table.appendChild(tb);
+}
+function emptySvg(svg, msg) { svg.replaceChildren();
+  const W = svg.clientWidth || 400, H = +svg.getAttribute('height'); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  el('text', {x: W / 2, y: H / 2, 'text-anchor': 'middle'}, svg).textContent = msg; }
+
+// ---------- Line chart ----------
+function lineChart(svg, labels, series, opts = {}) {
+  svg.replaceChildren();
+  const W = svg.clientWidth || 600, H = +svg.getAttribute('height');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const m = {l: 44, r: 12, t: 16, b: 24}, iw = W - m.l - m.r, ih = H - m.t - m.b, n = labels.length;
+  if (!n) return emptySvg(svg, opts.emptyMsg || 'No data yet');
+  const max = opts.max || niceMax(Math.max(1, ...series.flatMap(s => s.data.filter(v => v != null))));
+  const x = i => m.l + (n === 1 ? iw / 2 : i * iw / (n - 1));
+  const y = v => m.t + ih - v / max * ih;
+  const g = el('g', {class: 'grid'}, svg);
+  for (let k = 0; k <= 4; k++) { const v = max * k / 4;
+    if (k) el('line', {x1: m.l, x2: W - m.r, y1: y(v), y2: y(v)}, g);
+    el('text', {x: m.l - 6, y: y(v) + 4, 'text-anchor': 'end'}, svg).textContent = short(v) + (opts.suffix || ''); }
+  el('line', {class: 'base', x1: m.l, x2: W - m.r, y1: y(0), y2: y(0)}, svg);
+  const ticks = Math.min(6, n, Math.max(2, Math.floor(iw / 78))), step = Math.max(1, Math.ceil((n - 1) / Math.max(1, ticks - 1)));
+  for (let i = 0; i < n; i += step) el('text', {x: x(i), y: H - 6, 'text-anchor': i === 0 && n > 1 ? 'start' : 'middle'}, svg).textContent = labels[i];
+  series.forEach(s => {
+    const c = css(s.color);
+    if (opts.area) { const pts = s.data.map((v, i) => v == null ? null : [x(i), y(v)]).filter(Boolean);
+      if (pts.length > 1) el('path', {d: `M${pts[0][0]},${y(0)} ` + pts.map(p => `L${p[0]},${p[1]}`).join(' ') + ` L${pts[pts.length - 1][0]},${y(0)} Z`, fill: c, 'fill-opacity': .12}, svg); }
+    let d = '', pen = false;
+    s.data.forEach((v, i) => { if (v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + x(i) + ',' + y(v); pen = true; });
+    if (n > 1 && d) el('path', {d, fill: 'none', stroke: c, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'}, svg);
+    const last = s.data.length - 1;
+    if (opts.endpoint && s.data[last] != null) {
+      el('circle', {cx: x(last), cy: y(s.data[last]), r: 4, fill: c, stroke: css('--surface'), 'stroke-width': 2}, svg);
+      el('text', {x: x(last) - 8, y: Math.max(12, y(s.data[last]) - 10), 'text-anchor': 'end', fill: css('--ink')}, svg).textContent = nf(s.data[last], 1) + (opts.suffix || '');
+    }
+    if (n <= 7) s.data.forEach((v, i) => v != null && el('circle', {cx: x(i), cy: y(v), r: 4, fill: c, stroke: css('--surface'), 'stroke-width': 2}, svg));
+  });
+  if (opts.peak) { let best = null; series.forEach(s => s.data.forEach((v, i) => { if (v != null && (!best || v > best.v)) best = {v, i}; }));
+    if (best) el('text', {x: Math.min(x(best.i) + 8, W - m.r - 120), y: Math.max(12, y(best.v) + 4), fill: css('--ink')}, svg).textContent = `peak ${nf(best.v)} · ${labels[best.i]}`; }
+  const cross = el('line', {y1: m.t, y2: m.t + ih, stroke: css('--axis'), 'stroke-width': 1, visibility: 'hidden'}, svg);
+  const dots = series.map(s => el('circle', {r: 4, fill: css(s.color), stroke: css('--surface'), 'stroke-width': 2, visibility: 'hidden'}, svg));
+  const hit = el('rect', {x: m.l - 10, y: m.t, width: iw + 20, height: ih, fill: 'transparent'}, svg);
+  const at = evt => { const r = svg.getBoundingClientRect(); const px = (evt.clientX - r.left) * W / r.width;
+    return Math.max(0, Math.min(n - 1, Math.round(n === 1 ? 0 : (px - m.l) / iw * (n - 1)))); };
+  onHover(hit, evt => { const i = at(evt);
+    cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.setAttribute('visibility', 'visible');
+    dots.forEach((d, k) => { const v = series[k].data[i]; if (v == null) { d.setAttribute('visibility', 'hidden'); return; }
+      d.setAttribute('cx', x(i)); d.setAttribute('cy', y(v)); d.setAttribute('visibility', 'visible'); });
+    showTip(evt, (opts.tipLabels || labels)[i], series.map(s => [css(s.color), s.data[i] == null ? '—' : nf(s.data[i], opts.digits || 0) + (opts.suffix || ''), s.label || s.name])); });
+  hit.addEventListener('pointerleave', () => { hideTip(); cross.setAttribute('visibility', 'hidden'); dots.forEach(d => d.setAttribute('visibility', 'hidden')); });
+}
+
+function hbar(svg, rows, unit, digits = 0) {
+  svg.replaceChildren();
+  if (!rows.length) { svg.setAttribute('height', 120); return emptySvg(svg, unit === 'MB' && !LIVE?.beszel?.ok ? 'Beszel not connected' : 'No data yet'); }
+  const W = svg.clientWidth || 400;
+  const labelW = Math.min(190, W * 0.42), rowH = 28, mt = 4, mr = 52;
+  const H = mt + rows.length * rowH; svg.setAttribute('height', H); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const max = Math.max(...rows.map(r => r[1]), 1e-9), iw = W - labelW - mr;
+  rows.forEach(([label, v], i) => {
+    const yy = mt + i * rowH, bw = Math.max(4, v / max * iw);
+    const maxCh = Math.max(6, Math.floor((labelW - 10) / 6.2));
+    el('text', {x: labelW - 8, y: yy + rowH / 2 + 4, 'text-anchor': 'end'}, svg).textContent = label.length > maxCh ? label.slice(0, maxCh - 1) + '…' : label;
+    const bar = el('path', {d: `M${labelW},${yy + 7} h${bw - 4} a4,4 0 0 1 4,4 v${rowH - 22} a4,4 0 0 1 -4,4 h${-(bw - 4)} z`, fill: css('--s1')}, svg);
+    el('text', {x: labelW + bw + 6, y: yy + rowH / 2 + 4, fill: css('--ink')}, svg).textContent = nf(v, digits);
+    const hit = el('rect', {x: 0, y: yy, width: W, height: rowH, fill: 'transparent'}, svg);
+    onHover(hit, e => { bar.setAttribute('opacity', .8); showTip(e, label, [[css('--s1'), nf(v, digits), unit]]); });
+    hit.addEventListener('pointerleave', () => { bar.removeAttribute('opacity'); hideTip(); });
+  });
+}
+
+// ---------- Live data ----------
+let LIVE = null, host = null;
+const ctrByName = () => { const m = {}; (host?.containers || []).forEach(c => { if (c && c.n) m[c.n] = c; }); return m; };
+const netOf = c => { if (!c) return null; if (Array.isArray(c.b)) return (c.b[0] + c.b[1]) / 1048576;
+  return (c.ns != null || c.nr != null) ? (num(c.ns) || 0) + (num(c.nr) || 0) : null; };
+const latest = () => { const h = host?.history || []; return h[h.length - 1] || {}; };
+
+function renderTiles() {
+  const b = LIVE?.beszel, info = host?.info || {}, last = latest();
+  const cpu = num(last.cpu) ?? num(info.cpu);
+  setText('#cpuv', cpu == null ? '—' : nf(cpu, 1) + '%'); setMeter('#cpum', cpu);
+  const la = Array.isArray(info.la) ? info.la : Array.isArray(last.la) ? last.la : null;
+  setText('#cpud', la ? 'load ' + la.map(v => nf(v, 2)).join(' · ') : 'Beszel · 1 min avg');
+  if (num(last.mu) != null && num(last.m)) {
+    const mp = num(last.mp) ?? last.mu / last.m * 100;
+    setText('#memv', nf(last.mu, 1) + ' GB'); setText('#memd', `of ${nf(last.m, 1)} GB` + (num(last.su) != null ? ` · swap ${nf(last.su * 1024)} MB` : '')); setMeter('#memm', mp);
+  } else if (num(info.mp) != null) { setText('#memv', nf(info.mp, 1) + '%'); setText('#memd', 'of 5.8 GiB'); setMeter('#memm', info.mp); }
+  else { setText('#memv', '—'); setText('#memd', ''); setMeter('#memm', 0); }
+  if (num(last.du) != null && num(last.d)) {
+    const dp = num(last.dp) ?? last.du / last.d * 100;
+    setText('#diskv', nf(last.du, 0) + ' GB'); setText('#diskd', `of ${nf(last.d, 0)} GB · ${nf(dp, 0)}%`); setMeter('#diskm', dp);
+  } else if (num(info.dp) != null) { setText('#diskv', nf(info.dp, 0) + '%'); setText('#diskd', 'of 135 GB'); setMeter('#diskm', info.dp); }
+  else { setText('#diskv', '—'); setText('#diskd', ''); setMeter('#diskm', 0); }
+  const t = LIVE?.traffic;
+  if (t?.ok) { const tot = t.hosts.reduce((a, h) => a + h.hourly.reduce((x, y) => x + y, 0), 0);
+    const noise = t.fallback.hourly.reduce((x, y) => x + y, 0);
+    setText('#reqv', nf(tot)); setText('#reqd', `${t.hosts.length} hosts · ${nf(noise)} scanner hits`); }
+  else { setText('#reqv', '—'); setText('#reqd', ''); }
+  const cs = LIVE?.crowdsec;
+  if (cs?.ok) { setText('#banv', nf(cs.total)); setText('#band', `${nf(cs.http)} HTTP · ${nf(cs.ssh)} SSH` + (cs.capi != null ? ` · +${nf(cs.capi)} community` : '')); }
+  else { setText('#banv', '—'); setText('#band', ''); }
+  const k = LIVE?.kuma;
+  if (k?.ok) {
+    const up = k.monitors.filter(m => m.status === 'up').length; setText('#monv', `${up} / ${k.monitors.length}`);
+    const down = k.monitors.filter(m => m.status === 'down').map(m => m.name);
+    const s = document.createElement('span'); s.className = 'status ' + (down.length ? 'bad' : 'good');
+    s.textContent = down.length ? 'down: ' + down.join(', ') : k.monitors.length ? 'all up' : 'no monitors';
+    $('#mond').replaceChildren(s);
+  } else { setText('#monv', '—'); setText('#mond', ''); }
+}
+
+let hist = '1h';
+function renderHistory() {
+  const long = hist !== '1h', lh = LIVE?.longHistory;
+  const h = !long ? (host?.history || []) : (lh?.ok && host ? (lh.systems[host.id] || {})[hist] || [] : []);
+  const labels = h.map(r => long ? fmtDay(pdate(r.t)) : fmtTime(pdate(r.t)));
+  const tips = h.map(r => long ? pdate(r.t).toLocaleString('en-US', {weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric'}) : fmtTime(pdate(r.t)));
+  const msg = !LIVE?.beszel?.ok ? 'Beszel not connected' : long && lh && !lh.ok ? lh.error : 'No samples yet';
+  const memPct = r => num(r.mp) ?? (num(r.mu) != null && num(r.m) ? r.mu / r.m * 100 : null);
+  const span = {['1h']: '1-minute samples, last hour', ['7d']: '2-hour averages, last 7 days', ['30d']: '8-hour averages, last 30 days'}[hist];
+  setText('#cpuSub', `% of 4 vCPU, ${span}` + (long ? '. Orange is the busiest minute in each period.' : ''));
+  setText('#memSub', `% used, ${span}`);
+  const du = h.map(r => num(r.du)), duv = du.filter(v => v != null);
+  setText('#diskSub', `GB used on /dev/vda1, ${span}` + (duv.length > 1 ? ` · ${duv[duv.length - 1] - duv[0] >= 0 ? '+' : ''}${nf(duv[duv.length - 1] - duv[0], 1)} GB over the period` : ''));
+  const cpuSeries = [{name: 'CPU', label: long ? 'average' : 'CPU', color: '--s1', data: h.map(r => num(r.cpu))}];
+  if (long) cpuSeries.push({name: 'peak', label: 'busiest minute', color: '--s2', data: h.map(r => num(r.cpum))});
+  lineChart($('#cpuChart'), labels, cpuSeries, {max: 100, suffix: '%', digits: 1, area: !long, endpoint: !long, emptyMsg: msg, tipLabels: tips});
+  lineChart($('#memChart'), labels, [{name: 'Memory', color: '--s1', data: h.map(memPct)}], {max: 100, suffix: '%', digits: 1, area: true, endpoint: true, emptyMsg: msg, tipLabels: tips});
+  const dmax = duv.length ? niceMax(Math.max(...duv) * 1.15) : 1;
+  lineChart($('#diskChart'), labels, [{name: 'Disk', label: 'GB used', color: '--s1', data: du}], {max: dmax, suffix: ' GB', digits: 1, area: true, endpoint: true, emptyMsg: msg, tipLabels: tips});
+  fillTable($('#cpuTable'), long ? ['Time', 'CPU avg %', 'CPU peak %'] : ['Time', 'CPU %'], h.map((r, i) => [tips[i], r.cpu == null ? '—' : nf(r.cpu, 1), ...(long ? [r.cpum == null ? '—' : nf(r.cpum, 1)] : [])]));
+  fillTable($('#memHistTable'), ['Time', 'Memory %'], h.map((r, i) => [tips[i], memPct(r) == null ? '—' : nf(memPct(r), 1)]));
+  fillTable($('#diskTable'), ['Time', 'GB used'], h.map((r, i) => [tips[i], r.du == null ? '—' : nf(r.du, 1)]));
+}
+document.querySelectorAll('#hist button').forEach(b => b.onclick = () => {
+  hist = b.dataset.hist; document.querySelectorAll('#hist button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  renderHistory(); });
+
+function renderMem() {
+  const names = Object.fromEntries(SERVICES.map(s => [s.ctr, s.name]));
+  const rows = (host?.containers || []).filter(c => num(c.m) != null).sort((a, b) => b.m - a.m).map(c => [names[c.n] || String(c.n), c.m]);
+  hbar($('#mem'), rows, 'MB', 0);
+  fillTable($('#memTable'), ['Container', 'MB'], rows.map(r => [r[0], nf(r[1], 0)]));
+}
+
+function renderMonitors() {
+  const box = $('#monitors'), k = LIVE?.kuma; box.replaceChildren();
+  if (!k?.ok || !k.monitors.length) { const e = document.createElement('div'); e.className = 'empty';
+    e.textContent = !k ? 'Waiting for Uptime Kuma…' : !k.ok ? k.error : 'Uptime Kuma has no monitors yet'; box.appendChild(e); return; }
+  const cls = {up: 'good', down: 'bad', pending: 'warn', maintenance: 'off'};
+  k.monitors.forEach(m => {
+    const r = document.createElement('div'); r.className = 'row';
+    const left = document.createElement('span'); left.className = 'status ' + (cls[m.status] || 'off'); left.textContent = m.name;
+    if (m.url) left.title = m.url;
+    const right = document.createElement('span'); right.className = 'r';
+    const st = document.createElement('span'); st.textContent = m.status || 'unknown';
+    const rt = document.createElement('span'); rt.textContent = m.responseMs != null && m.responseMs >= 0 ? nf(m.responseMs) + ' ms' : '';
+    const cd = document.createElement('span'); cd.textContent = m.certDays != null && m.certDays >= 0 ? `cert ${nf(m.certDays)} d` : '';
+    right.append(st, rt, cd); r.append(left, right); box.appendChild(r);
+  });
+}
+
+// ---------- Services table ----------
+let sortK = 'mem', sortDir = -1, selected = null;
+function svcRows() {
+  const seen = ctrByName(), ok = LIVE?.beszel?.ok && host;
+  return SERVICES.map(s => { const c = seen[s.ctr];
+    return {...s, live: c, cpu: num(c?.c), mem: num(c?.m), net: netOf(c), status: !ok ? 'unknown' : c ? 'running' : 'not reported'}; });
+}
+function renderServices() {
+  const q = $('#search').value.toLowerCase();
+  const rows = svcRows().filter(s => (s.name + s.image + s.expose + s.ctr).toLowerCase().includes(q))
+    .sort((a, b) => { const va = a[sortK] ?? -1, vb = b[sortK] ?? -1; return (va > vb ? 1 : va < vb ? -1 : 0) * sortDir; });
+  const tb = $('#svc tbody'); tb.replaceChildren();
+  rows.forEach(s => {
+    const tr = document.createElement('tr'); if (selected === s.name) tr.className = 'sel'; tr.tabIndex = 0;
+    const td = (content, isNum) => { const c = document.createElement('td'); if (isNum) c.dataset.num = '';
+      if (typeof content === 'string') c.textContent = content; else c.append(...content); tr.appendChild(c); };
+    const nm = document.createElement('div'); nm.textContent = s.name;
+    const im = document.createElement('div'); im.className = 'mono muted'; im.textContent = s.image;
+    td([nm, im]);
+    const st = document.createElement('span'); st.className = 'status ' + ({running: 'good', 'not reported': 'warn'}[s.status] || 'off'); st.textContent = s.status; td([st]);
+    const tg = document.createElement('span'); tg.className = 'tag' + (s.expose === 'public' ? ' public' : '');
+    tg.textContent = {public: 'public 80/443', tailnet: 'tailnet', host: 'host net', none: 'internal'}[s.expose]; td([tg]);
+    td(s.cpu == null ? '—' : nf(s.cpu, 2) + '%', true); td(s.mem == null ? '—' : nf(s.mem, 0) + ' MB', true); td(rate(s.net), true);
+    const toggle = () => { selected = selected === s.name ? null : s.name; renderServices(); renderDetail(); };
+    tr.onclick = toggle; tr.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
+    tb.appendChild(tr);
+  });
+  document.querySelectorAll('#svc th').forEach(th => { th.querySelector('.arr').textContent = th.dataset.k === sortK ? (sortDir > 0 ? '▲' : '▼') : ''; });
+}
+function renderDetail() {
+  const d = $('#detail'); const s = svcRows().find(x => x.name === selected);
+  d.classList.toggle('open', !!s); d.replaceChildren(); if (!s) return;
+  const dl = document.createElement('dl');
+  const add = (k, v, mono) => { const dt = document.createElement('dt'); dt.textContent = k;
+    const dd = document.createElement('dd'); if (v instanceof Node) dd.appendChild(v); else dd.textContent = v; if (mono) dd.className = 'mono'; dl.append(dt, dd); };
+  add('Container', s.ctr, true); add('Image', s.image, true); add('Ports', s.ports, true); add('Stack', s.dir, true);
+  if (s.live) add('Live', `CPU ${nf(s.cpu ?? 0, 2)}% · mem ${nf(s.mem ?? 0, 0)} MB · net ${rate(s.net)}`);
+  if (host?.containersAt) add('Sampled', pdate(host.containersAt).toLocaleString('en-US'));
+  if (s.url) { const a = document.createElement('a'); a.href = s.url; a.textContent = s.url; a.target = '_blank'; a.rel = 'noopener'; add('Open', a); }
+  add('Auto-update', s.image.endsWith(':latest') || !s.image.includes(':') ? 'Yes, Dockwatch tracks :latest' : 'Pinned tag');
+  d.appendChild(dl);
+}
+document.querySelectorAll('#svc th').forEach(th => th.onclick = () => {
+  if (sortK === th.dataset.k) sortDir *= -1; else { sortK = th.dataset.k; sortDir = ['name', 'status', 'expose'].includes(sortK) ? 1 : -1; }
+  renderServices(); });
+$('#search').oninput = renderServices;
+
+// ---------- Traffic (NPM logs) ----------
+const hidden = new Set();
+let range = '14';
+function trafficSlice() {
+  const t = LIVE?.traffic; if (!t?.ok) return null;
+  if (range === '24h') return {labels: t.hours.map(h => fmtHour(new Date(h))), long: t.hours.map(h => new Date(h).toLocaleString('en-US', {weekday: 'short', hour: 'numeric'})),
+    pick: s => s.hourly, err: null, unit: 'hour'};
+  const n = +range, days = t.days.slice(-n);
+  return {labels: days.map(d => fmtDay(dayOf(d))), long: days.map(d => dayOf(d).toLocaleDateString('en-US', {weekday: 'short', month: 'short', day: 'numeric'})),
+    pick: s => s.daily.slice(-n), err: s => s.errors.slice(-n), unit: 'day'};
+}
+function renderTraffic() {
+  const t = LIVE?.traffic, sl = trafficSlice(), L = $('#trafficLegend'); L.replaceChildren();
+  if (!sl) { const msg = t ? t.error : 'Waiting for NPM logs…';
+    lineChart($('#traffic'), [], [], {emptyMsg: msg}); lineChart($('#noise'), [], [], {emptyMsg: msg});
+    $('#trafficTable').replaceChildren(); $('#noiseTable').replaceChildren(); return; }
+  const hosts = t.hosts.map((h, i) => ({id: h.domain, name: h.domain, color: HOST_COLORS[i] || '--axis', data: sl.pick(h), errors: sl.err ? sl.err(h) : null}));
+  lineChart($('#traffic'), sl.labels, hosts.filter(h => !hidden.has(h.id)), {peak: true, tipLabels: sl.long});
+  const total = hosts.reduce((a, h) => a + h.data.reduce((x, y) => x + y, 0), 0);
+  setText('#trafficSub', `${nf(total)} requests ${range === '24h' ? 'in the last 24 hours, per hour' : `in the last ${range} days, per day`}. Click a host to hide it and rescale.`);
+  const head = ['When', ...hosts.map(h => h.id)]; if (sl.err) head.push(...hosts.map(h => h.id.split('.')[0] + ' 4xx/5xx'));
+  fillTable($('#trafficTable'), head, sl.labels.map((_, i) => [sl.long[i], ...hosts.map(h => nf(h.data[i])), ...(sl.err ? hosts.map(h => nf(h.errors[i])) : [])]));
+  hosts.forEach(h => { const b = document.createElement('button');
+    b.setAttribute('aria-pressed', String(!hidden.has(h.id))); b.style.setProperty('--c', `var(${h.color})`);
+    const i = document.createElement('i'); const s = document.createElement('span'); s.textContent = h.name; b.append(i, s);
+    b.onclick = () => { if (hidden.has(h.id)) hidden.delete(h.id); else if (hidden.size < hosts.length - 1) hidden.add(h.id); renderTraffic(); };
+    L.appendChild(b); });
+  const noise = sl.pick(t.fallback);
+  lineChart($('#noise'), sl.labels, [{name: 'fallback host', color: '--s1', data: noise}], {peak: true, tipLabels: sl.long});
+  fillTable($('#noiseTable'), ['When', 'Requests'], sl.labels.map((_, i) => [sl.long[i], nf(noise[i])]));
+}
+document.querySelectorAll('#range button').forEach(b => b.onclick = () => {
+  range = b.dataset.range; document.querySelectorAll('#range button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  renderTraffic(); renderErrors(); });
+
+// ---------- CrowdSec ----------
+function remain(sec) { if (sec >= 86400) return `${Math.floor(sec / 86400)} d ${Math.floor(sec % 86400 / 3600)} h`;
+  if (sec >= 3600) return `${Math.floor(sec / 3600)} h ${Math.floor(sec % 3600 / 60)} m`; return `${Math.max(0, Math.floor(sec / 60))} m`; }
+function renderCrowdsec() {
+  const cs = LIVE?.crowdsec, tb = $('#banList tbody'); tb.replaceChildren();
+  if (!cs?.ok) { $('#bans').setAttribute('height', 120); emptySvg($('#bans'), cs ? cs.error : 'Waiting for CrowdSec…');
+    $('#bansTable').replaceChildren(); setText('#bansSub', 'Local decisions (your server\'s own detections)'); return; }
+  hbar($('#bans'), cs.byScenario, 'active bans');
+  fillTable($('#bansTable'), ['Scenario', 'Bans'], cs.byScenario.map(r => [r[0], nf(r[1])]));
+  setText('#bansSub', `${nf(cs.total)} local bans (${nf(cs.http)} HTTP, ${nf(cs.ssh)} SSH)` +
+    (cs.capi != null ? `. The community blocklist adds ${nf(cs.capi)} more IPs, not shown.` : '.'));
+  if (!cs.bans.length) { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 3;
+    td.className = 'muted'; td.textContent = 'No active bans'; tr.appendChild(td); tb.appendChild(tr); return; }
+  cs.bans.forEach(b => { const tr = document.createElement('tr');
+    const ip = document.createElement('td'); ip.className = 'mono'; ip.textContent = b.ip;
+    const sc = document.createElement('td'); sc.textContent = b.scenario;
+    const ex = document.createElement('td'); ex.dataset.num = ''; ex.textContent = remain(b.remaining);
+    tr.append(ip, sc, ex); tb.appendChild(tr); });
+}
+function bytes(n) { if (!n) return '—'; const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return nf(n, i >= 2 ? 1 : 0) + ' ' + u[i]; }
+function renderBackup() {
+  const b = LIVE?.backup, box = $('#backup'); box.replaceChildren();
+  if (!b?.ok) { const e = document.createElement('div'); e.className = 'empty'; e.textContent = b ? b.error : 'Waiting for backup status…'; box.appendChild(e); return; }
+  const when = t => t ? new Date(t * 1000).toLocaleString('en-US', {weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : 'never';
+  const row = (k, v, cls) => { const r = document.createElement('div'); r.className = 'row';
+    const a = document.createElement('span'); a.className = 'muted'; a.textContent = k;
+    const c = document.createElement('span'); if (cls) c.className = 'status ' + cls; c.textContent = v; c.style.whiteSpace = 'normal'; c.style.textAlign = 'right';
+    r.append(a, c); box.appendChild(r); };
+  row('Status', b.healthy ? 'OK' : b.lastResult === 'error' ? 'Last run failed' : 'Overdue', b.healthy ? 'good' : b.lastSuccess ? 'warn' : 'bad');
+  if (b.lastResult === 'error') row('Error', b.message);
+  row('Last success', when(b.lastSuccess) + (b.ageHours != null ? ` (${nf(b.ageHours, 1)} h ago)` : ''));
+  row('Last run', `${when(b.lastRun)} · ${nf(b.durationSec || 0)} s`);
+  const s = b.lastSnapshot;
+  if (s) { row('Snapshot', s.id, null); row('Added', bytes(s.dataAdded) + ` (${nf((s.filesNew || 0) + (s.filesChanged || 0))} files new or changed)`);
+    row('Total size', `${bytes(s.totalBytes)} · ${nf(s.totalFiles || 0)} files`); }
+}
+function renderPeers() {
+  const ts = LIVE?.tailscale, tb = $('#peers tbody'); tb.replaceChildren();
+  const msgRow = t => { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 6;
+    td.className = 'muted'; td.textContent = t; tr.appendChild(td); tb.appendChild(tr); };
+  if (!ts?.ok) { msgRow(ts ? ts.error : 'Waiting for Tailscale…'); return; }
+  const on = ts.peers.filter(p => p.online).length;
+  setText('#peersSub', `${ts.tailnet || 'tailnet'} · ${on} of ${ts.peers.length} peers online` + (ts.magicDNS ? ' · MagicDNS on' : '') +
+    (ts.state && ts.state !== 'Running' ? ` · this VPS: ${ts.state}` : '') + '. Traffic is counted since tailscaled last started on this VPS.');
+  if (!ts.peers.length) { msgRow('No other devices on the tailnet'); return; }
+  ts.peers.forEach(p => {
+    const tr = document.createElement('tr');
+    const td = (text, cls, isNum) => { const c = document.createElement('td'); if (cls) c.className = cls; if (isNum) c.dataset.num = '';
+      if (typeof text === 'string') c.textContent = text; else c.append(...text); tr.appendChild(c); return c; };
+    const st = document.createElement('span'); st.className = 'status ' + (p.online ? 'good' : 'off'); st.textContent = p.name;
+    const parts = [st]; if (p.host && p.host.toLowerCase() !== p.name.toLowerCase()) { const h = document.createElement('div'); h.className = 'muted'; h.style.fontSize = '12px'; h.textContent = p.host; parts.push(h); }
+    td(parts);
+    td(p.ip, 'mono'); td(p.os || '—');
+    const conn = !p.online ? (p.lastSeen ? 'offline · seen ' + new Date(p.lastSeen).toLocaleString('en-US', {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : 'offline')
+      : p.conn === 'idle' ? 'online · idle' : p.conn;
+    td(conn + (p.exitNode ? ' · exit node' : ''));
+    td(bytes(p.rx), null, true); td(bytes(p.tx), null, true);
+    tr.dataset.ip = p.ip; if (p.ip === tnSel) tr.classList.add('sel');
+    tr.title = 'Show on the tailnet map'; tr.onclick = () => tnSelect(p.ip, true);
+    tb.appendChild(tr);
+  });
+}
+
+// ---------- Tailnet map (hub = this VPS, spokes = peers; rates from the backend's 5 s sampler) ----------
+let tnSel = null, tnMode = 'rate', tnDots = [], tnPos = {}, tnLast = 0, tnRaf = 0;
+const tnEpSeen = {};   // ip -> last direct public IP, so a peer that briefly falls back to DERP keeps its place
+const TN_PORTS = {22: 'SSH', 80: 'HTTP', 443: 'HTTPS', 5001: 'ADS-B', 8000: 'restic backups', 8096: 'Jellyfin', 32400: 'Plex'};
+const TN_LOCAL = {22: 'SSH into VPS', 53: 'DNS', 45876: 'Beszel agent'};
+const tnSvcName = r => r.side === 'c' ? (TN_PORTS[r.port] || `${r.proto} ${r.port}`) : (TN_LOCAL[r.port] || `${r.proto} ${r.port} on VPS`);
+const tnSvcSub = r => r.side === 'c' ? `${r.proto} ${r.port}` : 'peer → VPS';
+// Per-service traffic from the host collector (nft accounting on tailscale0, 1-minute averages + totals since counting started)
+function tnServices(rows, other, withPeer) {
+  const tn = LIVE?.host?.tailnet;
+  const head = h('h4', {}, h('span', {text: 'By service'}), h('span', {style: 'font-weight:400', text: 'last minute · since counting began'}));
+  if (!tn || !tn.ok) return [head, h('div', {class: 'muted', style: 'font-size:12px', text: tn?.error || 'Waiting for host status…'})];
+  if (!tn.accounting) return [head, h('div', {class: 'muted', style: 'font-size:12px', text: 'Accounting table inet tsacct is not loaded (tsacct.service).'})];
+  if (!rows.length && !other) return [head, h('div', {class: 'muted', style: 'font-size:12px', text: 'No TCP/UDP traffic counted yet.'})];
+  const g = h('div', {class: 'tn-svc'}); const max = Math.max(1, ...rows.map(r => r.rx + r.tx));
+  rows.slice(0, 8).forEach(r => {
+    const busy = r.rxRate + r.txRate > 0;
+    g.append(h('span', {class: 'n', title: `${tnSvcName(r)} (${tnSvcSub(r)})`}, tnSvcName(r), h('small', {text: withPeer ? r.peer : tnSvcSub(r)})),
+      h('span', {class: 'r' + (busy ? '' : ' muted'), text: busy ? `↓ ${tnRateFmt(r.rxRate)} ↑ ${tnRateFmt(r.txRate)}` : 'idle'}),
+      h('span', {class: 'r muted', text: bytes(r.rx + r.tx)}),
+      h('span', {class: 'bar'}, h('i', {style: `width:${((r.rx + r.tx) / max * 100).toFixed(1)}%`}))); });
+  if (other && other.rxRate + other.txRate > 0)
+    g.append(h('span', {class: 'n muted', title: 'Tailscale total minus the counted services: WireGuard overhead, tailscale serve (admin UIs), ICMP'}, 'Other', h('small', {text: 'overhead · tailscale serve'})),
+      h('span', {class: 'r muted', text: `↓ ${tnRateFmt(other.rxRate)} ↑ ${tnRateFmt(other.txRate)}`}), h('span', {class: 'r muted', text: ''}));
+  return [head, g];
+}
+function tnLatency(ip) {
+  const l = LIVE?.host?.tailnet?.latency?.[ip]; if (!l) return null;
+  const vals = (l.hist || []).map(x => x[1]).filter(v => v != null);
+  const s = l.ms == null ? 'no reply' : `${nf(l.ms, 0)} ms`;
+  const extra = vals.length > 2 ? ` · hour avg ${nf(vals.reduce((a, b) => a + b, 0) / vals.length, 0)}, max ${nf(Math.max(...vals), 0)}` : '';
+  return h('span', {title: `tailscale ping via ${l.via || '—'}`}, h('span', {style: 'font-weight:600', text: s}), extra, h('span', {class: 'muted', text: ` · ${ago(new Date(l.at * 1000).toISOString())}`}));
+}
+const tnReduce = matchMedia('(prefers-reduced-motion: reduce)');
+function tnRateFmt(b) { if (!b) return '0 B/s'; const u = ['B/s', 'KB/s', 'MB/s', 'GB/s']; let i = 0;
+  while (b >= 1024 && i < 3) { b /= 1024; i++; } return nf(b, i && b < 10 ? 1 : 0) + ' ' + u[i]; }
+const tnEpHost = ep => { if (!ep) return null; const m = /^\[(.*)\]:\d+$/.exec(ep); return m ? m[1] : ep.replace(/:\d+$/, ''); };
+function tnLatest(ip) { const hs = LIVE?.tailnet?.rates?.[ip]; const last = hs && hs[hs.length - 1];
+  return last && Date.now() / 1000 - last[0] < 20 ? {i: last[1], o: last[2]} : {i: 0, o: 0}; }
+const tnWidth = r => r <= 0 ? 1.5 : Math.max(1.5, Math.min(12, 1.5 + Math.log10(r / 1024 + 1) * 3.2));
+function tnSelect(ip, scroll) { tnSel = ip; renderTailnet(); renderPeers();
+  if (scroll) CARDS.tailnet?.scrollIntoView({behavior: tnReduce.matches ? 'auto' : 'smooth', block: 'nearest'}); }
+
+function tnOrder(peers) {
+  // Peers that share a public endpoint IP (same home NAT) sit next to each other, the biggest group on the right.
+  const groups = {}; peers.forEach(p => { if (p.online && p.endpoint) tnEpSeen[p.ip] = tnEpHost(p.endpoint);
+    const k = p.online ? tnEpSeen[p.ip] : null; if (k) (groups[k] = groups[k] || []).push(p); });
+  const multi = Object.entries(groups).filter(([, g]) => g.length > 1).sort((a, b) => b[1].length - a[1].length);
+  const inGroup = new Set(multi.flatMap(([, g]) => g)), rest = peers.filter(p => !inGroup.has(p));
+  return {order: [...multi.flatMap(([, g]) => g), ...rest], groups: multi};
+}
+
+function renderTailnet() {
+  const card = CARDS.tailnet; if (!card) return;
+  const svg = $('#tnSvg'), fig = $('#tnFig'), panel = $('#tnPanel'), ts = LIVE?.tailscale;
+  const W = fig.clientWidth, H = fig.clientHeight; if (!W || !H) return;
+  svg.replaceChildren(); tnDots = [];
+  if (!ts?.ok) { panel.replaceChildren(h('div', {class: 'empty', text: ts ? ts.error : 'Waiting for Tailscale…'})); return; }
+  const peers = ts.peers, {order: tOrder, groups} = tnOrder(peers);
+  // Public visitors to the NPM sites (not on the tailnet), placed as one block opposite the home group
+  const nets = (LIVE?.internet?.ok ? LIVE.internet.clients : []).map(c => ({...c, id: 'net:' + c.ip, net: true}));
+  const order = tOrder.slice(), n = tOrder.length + nets.length, g0 = groups.length ? groups[0][1].length : 1;
+  if (nets.length) { const at = Math.max(g0, Math.min(tOrder.length, Math.round(n / 2 + (g0 - 1) / 2 - (nets.length - 1) / 2))); order.splice(at, 0, ...nets); }
+  const key = p => p.net ? p.id : p.ip;
+  if (tnSel && tnSel !== 'self' && !peers.some(p => p.ip === tnSel) && !nets.some(c => c.id === tnSel)) tnSel = null;
+  if (!tnSel) tnSel = (order.find(p => p.online) || {}).ip || 'self';
+  const narrow = W < 520, nw = narrow ? 112 : 140, nh = 44, cx = W / 2, cy = H / 2;
+  const RX = Math.max(90, W / 2 - nw / 2 - 10), RY = Math.max(80, H / 2 - nh / 2 - 26);   // ellipse fills the box
+  const step = n ? 2 * Math.PI / n : 0;
+  tnPos = {self: {x: cx, y: cy}};
+  const rot = narrow && n % 2 === 0 ? step / 2 : 0;   // on phones keep nodes off the hub's left and right sides
+  order.forEach((p, i) => { const a = (i - (g0 - 1) / 2) * step + rot; tnPos[key(p)] = {x: cx + Math.cos(a) * RX, y: cy + Math.sin(a) * RY, a}; });
+  if (nets.length) {   // band + label behind the internet block
+    const as = nets.map(c => tnPos[c.id].a), a0 = Math.min(...as) - step * 0.32, a1 = Math.max(...as) + step * 0.32;
+    const pt = a => `${(cx + Math.cos(a) * RX).toFixed(1)},${(cy + Math.sin(a) * RY).toFixed(1)}`;
+    el('path', {d: `M${pt(a0)} A${RX},${RY} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${pt(a1)}`, fill: 'none', stroke: 'var(--s3)',
+      'stroke-width': nh + 18, 'stroke-linecap': 'round', opacity: .08}, svg);
+    const t = el('text', {x: 10, y: narrow ? H - 8 : 18}, svg); t.textContent = `Internet · via NPM · last ${Math.round((LIVE.internet.window || 600) / 60)} min` + (LIVE.internet.more ? ` (+${LIVE.internet.more} more)` : '');
+  }
+
+  // Shared-address bands behind grouped peers
+  groups.forEach(([addr, g]) => {
+    const as = g.map(p => tnPos[p.ip].a), a0 = Math.min(...as) - step * 0.32, a1 = Math.max(...as) + step * 0.32;
+    const pt = a => `${(cx + Math.cos(a) * RX).toFixed(1)},${(cy + Math.sin(a) * RY).toFixed(1)}`;
+    el('path', {d: `M${pt(a0)} A${RX},${RY} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${pt(a1)}`, fill: 'none', stroke: 'var(--grid)',
+      'stroke-width': nh + 18, 'stroke-linecap': 'round', opacity: .45}, svg);
+    const t = el('text', {x: W - 10, y: 18, 'text-anchor': 'end'}, svg); t.textContent = `${g.length} devices share public IP ${addr}`;
+  });
+
+  const totals = peers.reduce((t, p) => t + p.rx + p.tx, 0) || 1, maxTot = Math.max(1, ...peers.map(p => Math.max(p.rx, p.tx)));
+  const hub = tnPos.self, linkG = el('g', {}, svg), dotG = el('g', {}, svg);
+  nets.forEach(c => {
+    const b = tnPos[c.id], dx = b.x - hub.x, dy = b.y - hub.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
+    const r = c.rateOut, act = Date.now() / 1000 - c.lastSeen < 120 || c.sessions.some(x => x.state === 'playing');
+    const g = el('g', {class: 'lnk'}, linkG);
+    el('line', {x1: hub.x, y1: hub.y, x2: b.x, y2: b.y, stroke: act ? 'var(--s3)' : 'var(--axis)', 'stroke-width': act ? tnWidth(r) : 1.5,
+      'stroke-dasharray': act ? '1 0' : '4 5', 'stroke-linecap': 'round', opacity: tnSel === c.id ? 1 : .65}, g);
+    if (act && r > 0) { const k = Math.max(1, Math.min(6, Math.round(Math.log10(r + 1))));
+      for (let j = 0; j < k; j++) tnDots.push({ip: c.id, d: 'o', side: 0, t: j / k, v: .1 + Math.log10(r + 10) * .045,
+        el: el('circle', {r: 2.6, fill: 'var(--s3)', stroke: 'var(--surface)', 'stroke-width': 1}, dotG)}); }
+    el('line', {x1: hub.x, y1: hub.y, x2: b.x, y2: b.y, stroke: 'transparent', 'stroke-width': 18}, g);
+    if (act && !(narrow && L < 120)) { const off = 14 + tnWidth(r) / 2;
+      const t = el('text', {x: hub.x + dx * .55 + nx * off, y: hub.y + dy * .55 + ny * off + 4, 'text-anchor': Math.abs(dy) > Math.abs(dx) ? (nx > 0 ? 'start' : 'end') : 'middle'}, g);
+      t.textContent = tnMode === 'rate' ? `↑ ${tnRateFmt(r)}` : `↑ ${bytes(c.bytes)}`; }
+    onHover(g, e => showTip(e, c.name + ' ↔ ' + SITE_NAME + ' (public)', [[css('--s3'), tnRateFmt(r), 'sent (' + c.rateSource + ')'], [css('--axis'), bytes(c.bytes), 'last 10 min']]));
+    g.addEventListener('pointerleave', hideTip); g.addEventListener('click', () => tnSelect(c.id));
+  });
+  order.filter(p => !p.net).forEach(p => {
+    const b = tnPos[p.ip], dx = b.x - hub.x, dy = b.y - hub.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
+    const r = tnLatest(p.ip), on = p.online && p.conn !== 'idle', selp = tnSel === p.ip;
+    const g = el('g', {class: 'lnk'}, linkG);
+    if (!on) el('line', {x1: hub.x, y1: hub.y, x2: b.x, y2: b.y, stroke: 'var(--axis)', 'stroke-width': 1.5, 'stroke-dasharray': '4 5'}, g);
+    else [['i', 'var(--s1)', 1], ['o', 'var(--s3)', -1]].forEach(([d, c, side]) => {
+      const w = tnMode === 'rate' ? tnWidth(r[d]) : 1.5 + 10.5 * Math.sqrt((d === 'i' ? p.rx : p.tx) / maxTot);
+      el('line', {x1: hub.x + nx * 4 * side, y1: hub.y + ny * 4 * side, x2: b.x + nx * 4 * side, y2: b.y + ny * 4 * side,
+        stroke: c, 'stroke-width': w, 'stroke-linecap': 'round', opacity: selp ? 1 : .65}, g);
+      if (r[d] > 0) { const k = Math.max(1, Math.min(6, Math.round(Math.log10(r[d] + 1))));
+        for (let j = 0; j < k; j++) tnDots.push({ip: p.ip, d, side, t: j / k, v: .1 + Math.log10(r[d] + 10) * .045,
+          el: el('circle', {r: 2.6, fill: c, stroke: 'var(--surface)', 'stroke-width': 1}, dotG)}); }
+    });
+    el('line', {x1: hub.x, y1: hub.y, x2: b.x, y2: b.y, stroke: 'transparent', 'stroke-width': 18}, g);
+    if (on && !(narrow && L < 120)) {
+      const lab = tnMode === 'rate' ? `↓ ${tnRateFmt(r.i)}  ↑ ${tnRateFmt(r.o)}` : `↓ ${bytes(p.rx)}  ↑ ${bytes(p.tx)}`;
+      const off = 14 + (tnMode === 'rate' ? tnWidth(Math.max(r.i, r.o)) : 12) / 2;   // keep labels clear of the lines
+      const t = el('text', {x: hub.x + dx * .55 + nx * off, y: hub.y + dy * .55 + ny * off + 4, 'text-anchor': Math.abs(dy) > Math.abs(dx) ? (nx > 0 ? 'start' : 'end') : 'middle'}, g); t.textContent = lab;
+    }
+    onHover(g, e => showTip(e, p.name + ' ↔ ' + SITE_NAME, on ? [[css('--s1'), tnRateFmt(r.i), 'received'], [css('--s3'), tnRateFmt(r.o), 'sent'],
+      [css('--axis'), bytes(p.rx + p.tx), 'since start']] : [[css('--axis'), p.online ? 'idle' : 'offline', '']]));
+    g.addEventListener('pointerleave', hideTip); g.addEventListener('click', () => tnSelect(p.ip));
+  });
+
+  const node = (id, x, y, w, ht, title, sub, cls, dot) => {
+    const g = el('g', {class: 'node ' + cls + (tnSel === id ? ' sel' : ''), tabindex: 0, role: 'button', 'aria-label': title}, svg);
+    el('rect', {x: x - w / 2, y: y - ht / 2, width: w, height: ht, rx: 9}, g);
+    const tx = dot ? x - w / 2 + 23 : x, anchor = dot ? 'start' : 'middle';
+    if (dot) el('circle', {cx: x - w / 2 + 13, cy: y - 6, r: 4, fill: dot}, g);
+    const a = el('text', {class: 'nm', x: tx, y: y - 2, 'text-anchor': anchor}, g); a.textContent = title;
+    const b = el('text', {x: tx, y: y + 14, 'text-anchor': anchor, style: 'font-size:11px'}, g); b.textContent = sub;
+    g.addEventListener('click', () => tnSelect(id));
+    g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tnSelect(id); } });
+  };
+  node('self', hub.x, hub.y, narrow ? 116 : 132, 52, ts.self?.name || SITE_NAME, ts.self?.ip || '', 'hub', null);
+  const clip = (s, k) => s.length > k ? s.slice(0, k - 1) + '…' : s;
+  nets.forEach(c => { const b = tnPos[c.id], play = c.sessions.find(x => x.state === 'playing');
+    node(c.id, b.x, b.y, nw, nh, clip(c.name, narrow ? 13 : 17), play ? `▶ ${play.server}` : c.home ? 'home · public' : clip(c.ip, narrow ? 15 : 19),
+      'peer net', play ? 'var(--s3)' : Date.now() / 1000 - c.lastSeen < 120 ? 'var(--good)' : 'var(--axis)'); });
+  order.filter(p => !p.net).forEach(p => { const b = tnPos[p.ip];
+    node(p.ip, b.x, b.y, nw, nh, clip(p.name, narrow ? 13 : 17), !p.online ? 'offline' : p.conn === 'direct' ? 'direct' : p.conn,
+      'peer', p.online ? (p.conn === 'idle' ? 'var(--axis)' : 'var(--good)') : 'var(--axis)'); });
+
+  const on = peers.filter(p => p.online).length, busiest = peers.slice().sort((a, b) => (b.rx + b.tx) - (a.rx + a.tx))[0];
+  const share = busiest ? (busiest.rx + busiest.tx) / totals * 100 : 0;
+  setText('#tnSub', `${on} of ${peers.length} devices online.` + (busiest && share > 50 ? ` ${busiest.name} carries ${nf(share, 0)}% of the traffic since tailscaled started.` : '') +
+    (nets.length ? ` ${nets.length} public client${nets.length > 1 ? 's' : ''} via NPM.` : '') + ' Only traffic to and from this VPS is visible here.');
+  tnRenderPanel(panel, ts, totals);
+  tnPlace(0); tnAnimate();
+}
+
+function tnSpark(series) {
+  const w = 300, ht = 56, s = el('svg', {class: 'tn-spark', viewBox: `0 0 ${w} ${ht}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': 'Last 10 minutes'});
+  if (series.length < 2) return s;
+  const t0 = series[0][0], t1 = series[series.length - 1][0] || t0 + 1, max = Math.max(1, ...series.map(v => Math.max(v[1], v[2])));
+  el('line', {x1: 0, y1: ht - 1, x2: w, y2: ht - 1, stroke: 'var(--grid)'}, s);
+  [[1, 'var(--s1)'], [2, 'var(--s3)']].forEach(([k, c]) => el('polyline', {fill: 'none', stroke: c, 'stroke-width': 1.6, 'vector-effect': 'non-scaling-stroke',
+    points: series.map(v => `${((v[0] - t0) / Math.max(1, t1 - t0) * w).toFixed(1)},${(ht - 3 - v[k] / max * (ht - 8)).toFixed(1)}`).join(' ')}, s));
+  return s;
+}
+
+function tnRenderNet(panel, c) {
+  const ts = LIVE?.tailscale, peerName = ip => (ts?.peers || []).find(p => p.ip === ip)?.name || ip;
+  const play = c.sessions.find(x => x.state === 'playing'), act = Date.now() / 1000 - c.lastSeen < 120;
+  const head = h('h3', {}, c.name, h('span', {class: 'status ' + (play ? 'good' : act ? 'good' : 'off'), text: play ? 'Streaming' : c.sessions.length ? 'Paused' : act ? 'Active' : 'Idle'}));
+  const rateBox = h('div', {class: 'tn-rates'},
+    h('div', {}, h('div', {class: 'k', text: 'Sent by VPS'}), h('div', {class: 'v', style: 'color:var(--s3)', text: tnRateFmt(c.rateOut)})),
+    h('div', {}, h('div', {class: 'k', text: 'Last 10 min'}), h('div', {class: 'v', text: bytes(c.bytes)})));
+  const dl = h('dl'); const row = (k, v) => dl.append(h('dt', {text: k}), v instanceof Node ? h('dd', {}, v) : h('dd', {text: v}));
+  row('Public IP', h('span', {}, h('span', {class: 'mono', text: c.ip}), c.home ? ' (home)' : ''));
+  if (c.client) row('App', c.client);
+  c.sessions.forEach(x => row(x.server, h('span', {}, h('span', {style: 'font-weight:600', text: x.title}),
+    ` · ${x.state}` + (x.method ? ` · ${x.method}` : '') + (x.quality ? ` · ${x.quality}` : '') + (x.kbps ? ` · ${nf(x.kbps / 1000, 1)} Mbps` : '') + (x.user ? ` · ${x.user}` : ''),
+    x.guessed ? h('span', {class: 'muted', text: ' (matched by timing)'}) : '')));
+  row('Sites', h('span', {}, ...c.sites.map((s, i) => h('span', {}, i ? h('br') : '', s.domain.split('.')[0], h('span', {class: 'muted', text: ` → ${peerName(s.upstream)} · ${s.requests} req · ${bytes(s.bytes)}`})))));
+  row('Last request', ago(c.lastSeen));
+  const note = h('div', {class: 'muted', style: 'font-size:12px', text:
+    `Not on the tailnet: this device reaches the public NPM site on the VPS, and NPM fetches it from ${[...new Set(c.sites.map(s => peerName(s.upstream)))].join(', ')} over Tailscale, so the same bytes also appear on that link. ` +
+    (c.rateSource === 'stream bitrate' ? 'Rate is the stream bitrate reported by the media server.' : 'Rate comes from the NPM log, which records a request only when it ends, so it is bursty.')});
+  panel.replaceChildren(head, rateBox, dl, note);
+}
+
+function tnRenderPanel(panel, ts, totals) {
+  if (tnSel?.startsWith('net:')) { const c = (LIVE?.internet?.clients || []).find(x => 'net:' + x.ip === tnSel); if (c) { tnRenderNet(panel, c); return; } tnSel = 'self'; }
+  const self = tnSel === 'self', p = self ? null : ts.peers.find(x => x.ip === tnSel);
+  const rates = LIVE?.tailnet?.rates || {};
+  let series, r;
+  if (self) { // sum every peer onto one timeline (bucketed to the sampler interval)
+    const b = {}; Object.values(rates).forEach(hs => hs.forEach(([t, i, o]) => { const k = Math.round(t / 5) * 5; b[k] = b[k] || [k, 0, 0]; b[k][1] += i; b[k][2] += o; }));
+    series = Object.values(b).sort((x, y) => x[0] - y[0]); r = ts.peers.reduce((a, q) => { const v = tnLatest(q.ip); return {i: a.i + v.i, o: a.o + v.o}; }, {i: 0, o: 0});
+  } else { series = rates[p.ip] || []; r = tnLatest(p.ip); }
+  const dl = h('dl'); const row = (k, v) => dl.append(h('dt', {text: k}), v instanceof Node ? h('dd', {}, v) : h('dd', {text: v}));
+  const head = h('h3', {}, self ? (ts.self?.name || SITE_NAME) : p.name,
+    h('span', {class: 'status ' + (self || p.online ? 'good' : 'off'), text: self ? 'This VPS' : p.online ? (p.conn === 'idle' ? 'Online · idle' : 'Online') : 'Offline'}));
+  const rateBox = h('div', {class: 'tn-rates'},
+    h('div', {}, h('div', {class: 'k', text: 'Received by VPS'}), h('div', {class: 'v', style: 'color:var(--s1)', text: tnRateFmt(r.i)})),
+    h('div', {}, h('div', {class: 'k', text: 'Sent by VPS'}), h('div', {class: 'v', style: 'color:var(--s3)', text: tnRateFmt(r.o)})));
+  if (self) {
+    row('Tailscale IP', h('span', {class: 'mono', text: ts.self?.ip || '—'}));
+    row('Tailnet', ts.tailnet || '—');
+    row('Since start', `↓ ${bytes(ts.peers.reduce((a, q) => a + q.rx, 0))} · ↑ ${bytes(ts.peers.reduce((a, q) => a + q.tx, 0))}`);
+    const svc = LIVE?.host?.tailnet?.services || {}, nm = Object.fromEntries(ts.peers.map(q => [q.ip, q.name]));
+    const all = Object.entries(svc).flatMap(([ip, rows]) => rows.map(r => ({...r, peer: nm[ip] || ip}))).sort((a, b) => (b.rx + b.tx) - (a.rx + a.tx));
+    const oth = Object.values(LIVE?.host?.tailnet?.other || {}).reduce((a, o) => ({rxRate: a.rxRate + o.rxRate, txRate: a.txRate + o.txRate}), {rxRate: 0, txRate: 0});
+    panel.replaceChildren(head, h('div', {class: 'muted', style: 'font-size:12px', text: 'All peers combined. Select a device for its own numbers.'}), rateBox, tnSpark(series), dl, ...tnServices(all, oth, true));
+    return;
+  }
+  row('Tailscale IP', h('span', {class: 'mono', text: p.ip}));
+  row('OS', p.os || '—');
+  row('Path', !p.online ? (p.lastSeen ? 'last seen ' + ago(p.lastSeen) : 'offline') : p.conn === 'direct' ? 'direct · ' + (p.endpoint || '') : p.conn === 'idle' ? 'idle (no recent traffic)' : 'via DERP relay ' + (p.relay || ''));
+  if (p.online && p.lastHandshake) row('Handshake', ago(p.lastHandshake));
+  const lat = p.online && tnLatency(p.ip); if (lat) row('Latency', lat);
+  const sh = (p.rx + p.tx) / totals * 100;
+  row('Since start', `↓ ${bytes(p.rx)} · ↑ ${bytes(p.tx)} · ${sh < 0.1 ? '<0.1' : nf(sh, 1)}% of tailnet`);
+  const na = (LIVE?.host?.netaudit?.peers || []).find(x => x.ip === p.ip);
+  if (na) { const box = h('span');
+    (na.expected || []).forEach(port => box.append(h('span', {class: 'tag', text: `${TN_PORTS[port] || 'tcp'} ${port}`}), ' '));
+    (na.unexpected || []).forEach(u => box.append(h('span', {class: 'tag public', text: `unexpected ${u.port || u}`}), ' '));
+    if (!box.childNodes.length) box.textContent = 'nothing (no grant)';
+    row('VPS may reach', box); }
+  const wait = series.length < 2 ? h('div', {class: 'muted', style: 'font-size:12px', text: 'Collecting the 10-minute history…'}) : null;
+  panel.replaceChildren(head, rateBox, p.online ? tnSpark(series) : h('div', {class: 'muted', style: 'font-size:12px', text: 'No traffic while offline.'}), wait || '', dl,
+    ...tnServices(LIVE?.host?.tailnet?.services?.[p.ip] || [], LIVE?.host?.tailnet?.other?.[p.ip], false));
+}
+
+function tnPlace(dt) {
+  const a = tnPos.self; if (!a) return;
+  tnDots.forEach(d => { const b = tnPos[d.ip]; if (!b) return;
+    d.t = (d.t + d.v * dt) % 1;
+    const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L, f = d.d === 'i' ? 1 - d.t : d.t;
+    d.el.setAttribute('cx', (a.x + dx * f + nx * 4 * d.side).toFixed(1)); d.el.setAttribute('cy', (a.y + dy * f + ny * 4 * d.side).toFixed(1)); });
+}
+function tnAnimate() {
+  if (tnRaf || tnReduce.matches || !tnDots.length) return;
+  const step = t => { tnRaf = 0;
+    if (document.hidden || !CARDS.tailnet?.offsetParent) { tnLast = 0; return; }   // stop when the card is not on screen; renderTailnet restarts it
+    tnPlace(tnLast ? Math.min(.05, (t - tnLast) / 1000) : 0); tnLast = t; tnRaf = requestAnimationFrame(step); };
+  tnRaf = requestAnimationFrame(step);
+}
+document.querySelectorAll('#tnMode button').forEach(b => b.addEventListener('click', () => { tnMode = b.dataset.m;
+  document.querySelectorAll('#tnMode button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); renderTailnet(); }));
+// Faster refresh for the map while its tab is open (the main poll is every 15 s)
+setInterval(async () => {
+  if (!live || document.hidden || !CARDS.tailnet?.offsetParent || !LIVE) return;
+  try { const r = await fetch('api/tailnet', {cache: 'no-store'}); if (!r.ok) return; const d = await r.json();
+    LIVE.tailnet = {ok: d.ok, at: d.at, interval: d.interval, rates: d.rates}; if (d.tailscale) LIVE.tailscale = d.tailscale; if (d.internet) LIVE.internet = d.internet;
+    renderTailnet(); renderPeers(); } catch (_) {}
+}, 5000);
+
+// ---------- Geo map of traffic sources (Security tab) ----------
+const GEO_CLS = [['flagged', 'Flagged by CrowdSec', '--critical'], ['ssh', 'SSH login attempts', '--warning'], ['scanner', 'Scanners & probes', '--ink-2'], ['visitor', 'Web visitors', '--s1']];
+const GEO_REG = {world: [500, 197, 1000], na: [185, 112, 340], eu: [540, 88, 230], as: [770, 140, 340]};   // centre x, centre y, width (map units)
+const GEO_MINW = 25;   // max zoom 40×
+let geoVB = [0, 0, 1000];   // viewBox x, y, width; height follows the map's aspect ratio
+let GEO = null, WORLD = null, geoWin = '7d', geoSel = null, geoAt = 0, geoBusy = false;
+const geoHide = new Set();
+const geoFlag = cc => h('span', {class: 'tag', style: 'font-size:10px;padding:0 4px', text: /^[A-Z]{2}$/.test(cc || '') ? cc : '??'});   // flag emoji don't render on Windows
+const geoWi = () => (GEO?.windows || ['24h', '7d', '30d']).indexOf(geoWin);
+async function geoLoad() {
+  if (geoBusy || !CARDS.geomap?.offsetParent || document.hidden || (GEO && Date.now() - geoAt < 120000)) return;
+  geoBusy = true;
+  try {
+    const [g, w] = await Promise.all([fetch('api/geo', {cache: 'no-store'}).then(r => r.json()), WORLD || fetch('world-110m.json').then(r => r.json())]);
+    GEO = g; WORLD = w; geoAt = Date.now(); renderGeo();
+  } catch (e) { if (!GEO) $('#geoSvg').replaceChildren(h('div', {class: 'empty', text: 'Map data unavailable (' + e.message + ')'})); }
+  geoBusy = false;
+}
+function geoVis(w) { const c = {}; let n = 0; GEO_CLS.forEach(([k]) => { const v = geoHide.has(k) ? 0 : (w.ips[k] || 0); c[k] = v; n += v; }); return {c, n}; }
+function renderGeo() {
+  if (!CARDS.geomap) return; geoLoad();
+  const box = $('#geoMap'), panel = $('#geoPanel'), chips = $('#geoCls');
+  if (!GEO || !WORLD) return;
+  if (!GEO.ok) { $('#geoSvg').replaceChildren(h('div', {class: 'empty', text: GEO.error})); panel.replaceChildren(); return; }
+  // category chips with counts for the window
+  const tot = {}; GEO.countries.forEach(c => { const w = c.w[geoWin]; if (w) GEO_CLS.forEach(([k]) => { tot[k] = (tot[k] || 0) + (w.ips[k] || 0); }); });
+  chips.replaceChildren(...GEO_CLS.map(([k, label, v]) => { const b = h('button', {class: 'geo-chip', 'aria-pressed': String(!geoHide.has(k)), style: `--c:var(${v})`},
+    h('i'), `${label} ${nf(tot[k] || 0, 0)}`); b.onclick = () => { geoHide.has(k) ? geoHide.delete(k) : geoHide.add(k); renderGeo(); }; return b; }));
+  const W = WORLD.w, H = WORLD.h, P = (lat, lon) => [(lon + 180) / 360 * W, (WORLD.lat0 - Math.max(WORLD.lat1, Math.min(WORLD.lat0, lat))) / (WORLD.lat0 - WORLD.lat1) * H];
+  const svg = el('svg', {viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'World map of traffic sources'});
+  const land = el('g', {class: 'land'}, svg); WORLD.countries.forEach(c => { const p = el('path', {d: c.d}, land); const t = el('title', {}, p); t.textContent = c.name; });
+  const pts = GEO.points.map(p => { const w = p.w[geoWin]; if (!w) return null; const v = geoVis(w); if (!v.n) return null;
+      const worst = GEO_CLS.find(([c]) => v.c[c] > 0); return {p, w, v, worst, r: Math.min(18, 2.2 + Math.sqrt(v.n) * 1.7)}; })
+    .filter(Boolean).sort((a, b) => b.r - a.r);
+  const g = el('g', {}, svg), key = p => p.lat + ',' + p.lon;
+  pts.forEach(({p, w, v, worst, r}) => { const [x, y] = P(p.lat, p.lon);
+    const pg = el('g', {class: 'pt' + (geoSel === key(p) ? ' sel' : ''), tabindex: 0, role: 'button', 'aria-label': p.place}, g);
+    el('circle', {cx: x, cy: y, r, 'data-r': r, fill: `var(${worst[2]})`, 'fill-opacity': .5, stroke: `var(${worst[2]})`, 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke'}, pg);
+    onHover(pg, e => showTip(e, p.place, [...GEO_CLS.filter(([c]) => v.c[c]).map(([c, label, cv]) => [css(cv), nf(v.c[c], 0), label.toLowerCase()]),
+      [css('--axis'), nf(w.req, 0), 'web requests'], ...(w.ssh ? [[css('--warning'), nf(w.ssh, 0), 'failed SSH logins']] : []), ...(w.alerts ? [[css('--critical'), nf(w.alerts, 0), 'CrowdSec alerts']] : [])]));
+    pg.addEventListener('pointerleave', hideTip);
+    const pick = () => { geoSel = geoSel === key(p) ? null : key(p); renderGeo(); };
+    pg.addEventListener('click', pick); pg.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } }); });
+  const mk = (ll, label, col) => { if (!ll || ll[0] == null) return; const [x, y] = P(ll[0], ll[1]), m = el('g', {class: 'mk', 'data-x': x, 'data-y': y}, svg);
+    el('rect', {fill: `var(${col})`, stroke: 'var(--surface)', 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke'}, m);
+    const t = el('text', {}, m); t.textContent = label; };
+  mk(GEO.markers?.vps, SITE_NAME, '--s3'); mk(GEO.markers?.home, 'Home', '--good');
+  $('#geoSvg').replaceChildren(svg); geoApply();
+
+  const nIps = Object.entries(tot).reduce((a, [c, n]) => a + (geoHide.has(c) ? 0 : n), 0), nCc = GEO.countries.filter(c => c.w[geoWin] && geoVis(c.w[geoWin]).n).length;
+  setText('#geoSub', `${nf(nIps, 0)} addresses from ${nCc} countries in the last ${geoWin.replace('h', ' hours').replace('d', ' days')} · ${nf(tot.flagged || 0, 0)} flagged by CrowdSec · ${GEO.bannedNow} banned right now · rebuilt ${ago(GEO.generatedAt)}` +
+    (GEO.unknown?.[geoWin] ? ` · ${GEO.unknown[geoWin]} without a location` : ''));
+  // side panel: selected area, or top countries
+  const sel = geoSel && GEO.points.find(p => key(p) === geoSel && p.w[geoWin]);
+  if (!sel) { geoSel = null;
+    const rows = GEO.countries.map(c => ({c, w: c.w[geoWin]})).filter(x => x.w && geoVis(x.w).n).sort((a, b) => geoVis(b.w).n - geoVis(a.w).n).slice(0, 12);
+    const tb = h('tbody'); rows.forEach(({c, w}) => { const v = geoVis(w), worst = GEO_CLS.find(([k2]) => v.c[k2] > 0);
+      tb.append(h('tr', {}, h('td', {}, geoFlag(c.cc), ' ', c.name), h('td', {'data-num': ''}, h('span', {style: `color:var(${worst[2]});font-weight:600`, text: nf(v.n, 0)})),
+        h('td', {'data-num': '', text: w.req ? nf(w.req, 0) : '—'}), h('td', {'data-num': '', text: w.ssh ? nf(w.ssh, 0) : '—'}), h('td', {'data-num': '', text: w.alerts ? nf(w.alerts, 0) : '—'}))); });
+    panel.replaceChildren(h('h3', {text: 'Top countries'}), h('div', {class: 'muted', style: 'font-size:12px', text: 'Click a dot for the addresses behind it.'}),
+      h('table', {class: 'geo-tbl'}, h('thead', {}, h('tr', {}, h('th', {text: 'Country'}), h('th', {'data-num': '', text: 'IPs'}), h('th', {'data-num': '', text: 'Requests'}), h('th', {'data-num': '', text: 'SSH fails'}), h('th', {'data-num': '', text: 'Alerts'}))), tb));
+    return; }
+  const w = sel.w[geoWin], v = geoVis(w), wi = geoWi(), back = h('button', {text: '← Top countries', style: 'font-size:12px;padding:3px 9px;align-self:flex-start'});
+  back.onclick = () => { geoSel = null; renderGeo(); };
+  const dl = h('dl'); const row = (k2, val) => dl.append(h('dt', {text: k2}), h('dd', {text: val}));
+  GEO_CLS.forEach(([c, label]) => { if (w.ips[c]) row(label, nf(w.ips[c], 0) + ' IPs'); });
+  row('Web requests', nf(w.req, 0)); if (w.ssh) row('Failed SSH', nf(w.ssh, 0)); if (w.alerts) row('CrowdSec alerts', nf(w.alerts, 0));
+  const list = h('div', {class: 'geo-ips'});
+  sel.ips.filter(x => (x.req[wi] || x.ssh[wi] || x.alerts[wi]) && !geoHide.has(x.cls)).forEach(x => { const cv = (GEO_CLS.find(([c]) => c === x.cls) || [])[2];
+    list.append(h('div', {class: 'ip'}, h('span', {class: 'mono', text: x.ip}), x.banned ? h('span', {class: 'tag public', text: 'banned'}) : '', x.home ? h('span', {class: 'tag', text: 'home'}) : '',
+      h('span', {style: `color:var(${cv})`, text: (GEO_CLS.find(([c]) => c === x.cls) || [, x.cls])[1]}),
+      h('span', {class: 'muted', text: [x.org, x.req[wi] ? nf(x.req[wi], 0) + ' req' : '', x.ssh[wi] ? nf(x.ssh[wi], 0) + ' SSH fails' : '', x.alerts[wi] ? nf(x.alerts[wi], 0) + ' alerts' : '',
+        x.scen?.length ? x.scen.join(', ') : '', 'last ' + ago(x.last)].filter(Boolean).join(' · ')}))); });
+  const more = sel.nIps > sel.ips.length ? h('div', {class: 'muted', style: 'font-size:12px', text: `Showing the ${sel.ips.length} most notable of ${sel.nIps} addresses (30 days).`}) : '';
+  panel.replaceChildren(back, h('h3', {}, geoFlag(sel.cc), ' ', sel.place), dl, list, more);
+}
+document.querySelectorAll('#geoWin button').forEach(b => b.addEventListener('click', () => { geoWin = b.dataset.w;
+  document.querySelectorAll('#geoWin button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); renderGeo(); }));
+document.querySelectorAll('#geoRegion button').forEach(b => b.addEventListener('click', () => { const [cx, cy, w] = GEO_REG[b.dataset.r]; geoSet(cx - w / 2, cy - w * geoAsp() / 2, w); }));
+
+// ---- zoom & pan: wheel (at cursor), drag, pinch, double-click, +/− buttons. Only the viewBox changes; dots keep their on-screen size.
+const geoAsp = () => WORLD ? WORLD.h / WORLD.w : 0.394;
+function geoSet(x, y, w) {
+  const MW = WORLD ? WORLD.w : 1000; w = Math.max(GEO_MINW, Math.min(MW, w)); const hh = w * geoAsp(), MH = MW * geoAsp();
+  geoVB = [Math.max(0, Math.min(MW - w, x)), Math.max(0, Math.min(MH - hh, y)), w]; geoApply();
+}
+function geoZoomAt(f, mx, my) {   // f > 1 zooms in, around map point (mx, my)
+  const [x, y, w] = geoVB, nw = Math.max(GEO_MINW, Math.min(WORLD ? WORLD.w : 1000, w / f)), r = nw / w;
+  geoSet(mx - (mx - x) * r, my - (my - y) * r, nw);
+}
+function geoCentre() { const [x, y, w] = geoVB; return [x + w / 2, y + w * geoAsp() / 2]; }
+function geoApply() {
+  const svg = $('#geoSvg svg'), fig = $('#geoMap'); if (!svg || !WORLD) return;
+  const [x, y, w] = geoVB, k = w / WORLD.w, z = WORLD.w / w;
+  svg.setAttribute('viewBox', `${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${(w * geoAsp()).toFixed(2)}`);
+  svg.querySelectorAll('.pt circle').forEach(c => c.setAttribute('r', (c.dataset.r * Math.min(1, 0.55 + 0.45 / Math.sqrt(z)) * k).toFixed(3)));   // shrink a little when zoomed so clusters separate
+  svg.querySelectorAll('.mk').forEach(m => { const mx = +m.dataset.x, my = +m.dataset.y, s = 5 * k, [r, t] = m.children;
+    r.setAttribute('x', mx - s); r.setAttribute('y', my - s); r.setAttribute('width', 2 * s); r.setAttribute('height', 2 * s); r.setAttribute('transform', `rotate(45 ${mx} ${my})`);
+    t.setAttribute('x', mx + 9 * k); t.setAttribute('y', my + 4 * k); t.setAttribute('style', `font-size:${11 * k}px;stroke-width:${3 * k}px`); });
+  fig.style.touchAction = z > 1.01 ? 'none' : 'pan-y';   // at world view a one-finger swipe still scrolls the page
+  $('#geoMap [data-z="in"]').disabled = w <= GEO_MINW + 0.01; $('#geoMap [data-z="out"]').disabled = $('#geoMap [data-z="reset"]').disabled = z <= 1.01;
+  setText('#geoZl', z > 1.01 ? `${nf(z, z < 10 ? 1 : 0)}× · drag to pan` : 'Scroll, pinch or double-click to zoom');
+  document.querySelectorAll('#geoRegion button').forEach(b => { const [cx, cy, rw] = GEO_REG[b.dataset.r], [c0, c1] = geoCentre();
+    b.setAttribute('aria-pressed', String(Math.abs(rw - w) < 1 && Math.abs(cx - c0) < 2 && Math.abs(cy - c1) < 2)); });
+}
+(() => {
+  const fig = $('#geoMap'); if (!fig) return;
+  const toMap = (cx, cy) => { const svg = $('#geoSvg svg'); if (!svg) return null; const b = svg.getBoundingClientRect(), [x, y, w] = geoVB;
+    return [x + (cx - b.left) / b.width * w, y + (cy - b.top) / b.height * w * geoAsp(), b.width]; };
+  fig.querySelectorAll('.geo-zoom button').forEach(b => b.addEventListener('click', e => { e.stopPropagation();
+    const [mx, my] = geoCentre(); if (b.dataset.z === 'reset') geoSet(0, 0, Infinity); else geoZoomAt(b.dataset.z === 'in' ? 2 : 0.5, mx, my); }));
+  fig.addEventListener('wheel', e => { const p = toMap(e.clientX, e.clientY); if (!p) return;
+    const zoomedOut = geoVB[2] >= (WORLD ? WORLD.w : 1000) - 0.01;
+    if (zoomedOut && e.deltaY > 0) return;   // at world view, scrolling down keeps scrolling the page
+    e.preventDefault(); geoZoomAt(Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0018)), p[0], p[1]); }, {passive: false});
+  fig.addEventListener('dblclick', e => { if (e.target.closest('.geo-zoom')) return; const p = toMap(e.clientX, e.clientY); if (p) geoZoomAt(e.shiftKey ? 0.5 : 2, p[0], p[1]); });
+  const ptrs = new Map(); let moved = 0, pinch = null;
+  fig.addEventListener('pointerdown', e => { if (e.target.closest('.geo-zoom') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY}); moved = 0; pinch = null; });
+  addEventListener('pointermove', e => { const p0 = ptrs.get(e.pointerId); if (!p0) return;
+    if (ptrs.size === 1) {
+      const dx = e.clientX - p0.x, dy = e.clientY - p0.y; moved += Math.abs(dx) + Math.abs(dy);
+      if (moved > 4 && geoVB[2] < (WORLD ? WORLD.w : 1000) - 0.01) { const b = $('#geoSvg svg')?.getBoundingClientRect(); if (!b) return;
+        fig.classList.add('dragging'); tip.style.display = 'none'; const u = geoVB[2] / b.width; geoSet(geoVB[0] - dx * u, geoVB[1] - dy * u, geoVB[2]); }
+      p0.x = e.clientX; p0.y = e.clientY;
+    } else if (ptrs.size === 2) {
+      p0.x = e.clientX; p0.y = e.clientY; const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
+      const m = toMap((a.x + b.x) / 2, (a.y + b.y) / 2); moved = 99; tip.style.display = 'none';
+      if (pinch && m) geoZoomAt(d / pinch, m[0], m[1]); pinch = d;
+    } });
+  const end = e => { if (!ptrs.delete(e.pointerId)) return; pinch = null; if (!ptrs.size) fig.classList.remove('dragging'); };
+  addEventListener('pointerup', end); addEventListener('pointercancel', end);
+  fig.addEventListener('click', e => { if (moved > 4) { e.stopPropagation(); e.preventDefault(); } moved = 0; }, true);   // a drag is not a click on a dot
+})();
+setInterval(() => { if (CARDS.geomap?.offsetParent && !document.hidden) geoLoad(); }, 60000);
+
+// ---------- Host status: maintenance, protection, SSH, Dockwatch ----------
+const HS = () => LIVE?.host;
+function hostBox(sel) { const box = $(sel), hs = HS(); box.replaceChildren();
+  if (!hs) { emptyBox(box, 'Waiting for host status…'); return null; }
+  if (!hs.maintenance && !hs.ok) { emptyBox(box, hs.error); return null; }
+  if (!hs.ok) box.append(h('div', {class: 'row'}, h('span', {class: 'status warn v', text: hs.error})));
+  return box; }
+
+const GROUPS = [['security', 'Debian security', 'warn'], ['docker', 'Docker', null], ['crowdsec', 'CrowdSec', null], ['tailscale', 'Tailscale', null], ['kernel', 'Kernel', null], ['debian', 'Debian point updates', null], ['other', 'Other', null]];
+function renderMaint() {
+  const box = hostBox('#maint'); if (!box) return; const m = HS().maintenance || {};
+  if (!m.ok) { emptyBox(box, m.error || 'Maintenance status unavailable'); return; }
+  krow(box, 'Reboot', m.rebootRequired ? 'Required: ' + (m.rebootPkgs.join(', ') || 'see /run/reboot-required') : 'Not needed', m.rebootRequired ? 'warn' : 'good');
+  const kOk = !m.kernelNewest || m.kernelNewest === m.kernelRunning;
+  krow(box, 'Kernel', kOk ? m.kernelRunning : `${m.kernelRunning} (newer ${m.kernelNewest} installed)`, kOk ? null : 'warn');
+  const up = m.upgradable || [];
+  box.append(h('div', {class: 'sect', text: `Pending updates · ${up.length}`}));
+  if (!up.length) krow(box, 'apt', 'Everything is up to date', 'good');
+  GROUPS.forEach(([g, label, cls]) => { const ps = up.filter(p => p.group === g); if (!ps.length) return;
+    const notable = ['docker', 'crowdsec', 'tailscale', 'kernel'].includes(g);
+    const main = ps.find(p => /^(docker-ce|crowdsec|tailscale|linux-image)/.test(p.name)) || ps[0];
+    const v = notable ? `${ps.length} · ${main.name} ${main.old.replace(/^\d+:/, '').split('-')[0]} → ${main.new.replace(/^\d+:/, '').split('-')[0]}` : String(ps.length);
+    krow(box, label, g === 'security' ? v + ' (installs itself overnight)' : v, cls); });
+  if (up.length) { const t = h('table'); t.append(h('thead', null, h('tr', null, h('th', {text: 'Package'}), h('th', {text: 'From'}), h('th', {text: 'To'}))));
+    const tb = h('tbody'); up.forEach(p => tb.append(h('tr', null, h('td', {class: 'mono', text: p.name}), h('td', {class: 'mono muted', text: p.old}), h('td', {class: 'mono', text: p.new}))));
+    t.append(tb); box.append(h('details', null, h('summary', {text: `All ${up.length} packages · apply with apt upgrade`}), h('div', {class: 'scroll'}, t))); }
+  krow(box, 'Package lists', m.listsUpdated ? 'refreshed ' + ago(m.listsUpdated) : 'unknown', m.listsUpdated && Date.now() - Date.parse(m.listsUpdated) > 3 * 86400e3 ? 'warn' : null);
+  const u = m.unattended || {};
+  box.append(h('div', {class: 'sect', text: 'unattended-upgrades'}));
+  const bad = (u.lastResult || '').startsWith('error');
+  krow(box, 'Last run', u.lastRun ? `${whenShort(u.lastRun)} · ${u.lastResult || '?'}` : 'never', bad ? 'bad' : null);
+  krow(box, 'Last install', u.lastInstall ? `${whenShort(u.lastInstall)} · ${u.lastInstallPkgs.join(', ')}` : 'none in the log');
+}
+
+function renderProt() {
+  const box = hostBox('#prot'); if (!box) return; const p = HS().protection || {};
+  if (!p.ok) { emptyBox(box, p.error || 'Protection status unavailable'); return; }
+  const sets = p.banSets || [], setN = re => sets.filter(s => re.test(s.name)).reduce((a, s) => a + s.elements, 0);
+  box.append(h('div', {class: 'sect', text: 'nftables'}));
+  (p.tables || []).forEach(t => {
+    let v = t.loaded ? 'loaded' : 'MISSING';
+    if (t.name === 'hostfw' && t.loaded) v += p.hostfwPolicyDrop ? ' · input policy drop' : ' · policy is NOT drop';
+    if (t.name === 'crowdsec' && t.loaded) v += ` · ${nf(setN(/^crowdsec-/))} IPs`;
+    if (t.name === 'crowdsec6' && t.loaded) v += ` · ${nf(setN(/^crowdsec6-/))} IPs`;
+    krow(box, `${t.name} (${t.family})`, v, t.loaded && (t.name !== 'hostfw' || p.hostfwPolicyDrop) ? 'good' : 'bad'); });
+  box.append(h('div', {class: 'sect', text: 'CrowdSec bouncers'}));
+  if (!p.cscliOk) krow(box, 'cscli', 'could not list bouncers', 'bad');
+  (p.bouncers || []).forEach(b => { const a = b.ageSec;
+    const cls = a == null ? 'bad' : a < 120 ? 'good' : a < 600 ? 'warn' : 'bad';
+    krow(box, b.firewall ? 'firewall bouncer' : b.name, a == null ? 'never pulled' : 'last pull ' + ago(Date.now() / 1000 - a), b.firewall ? cls : (cls === 'good' ? 'good' : 'off')); });
+  box.append(h('div', {class: 'sect', text: 'systemd'}));
+  const chips = h('div', {class: 'chips'});
+  (p.units || []).forEach(u => { const ok = u.active === 'active';
+    const c = h('span', {class: 'status ' + (ok ? 'good' : 'bad'), text: u.unit.replace(/\.service$/, '')});
+    c.title = `${u.active} (${u.sub})` + (u.since ? ` since ${u.since}` : '') + (u.next ? ` · next ${u.next}` : ''); chips.append(c); });
+  box.append(chips);
+}
+
+const portName = r => `${r.proto === 'udp' ? 'UDP ' : ''}${r.port}`;
+function renderExposure() {
+  const box = hostBox('#exposure'); if (!box) return; const x = HS().exposure || {};
+  if (!x.ok) { emptyBox(box, x.error || 'Exposure status unavailable'); return; }
+  const fw = x.firewall || {}, un = x.unexpected || [];
+  krow(box, 'Verdict', x.clean ? 'Only the expected ports are public' : un.length ? `${un.length} unexpected public port${un.length > 1 ? 's' : ''}` : 'Check the firewall rows below', x.clean ? 'good' : 'bad');
+  box.append(h('div', {class: 'sect', text: 'Reachable from the internet'}));
+  (x.exposed || []).forEach(r => krow(box, portName(r),
+    `${r.label || 'UNEXPECTED'} · ${r.via === 'docker' ? 'Docker publish → ' + r.container + ' (bypasses hostfw)' : r.process}`, r.expected ? 'good' : 'bad'));
+  (x.missing || []).forEach(r => krow(box, portName(r), `${r.label}: nothing is listening`, 'warn'));
+  box.append(h('div', {class: 'sect', text: 'hostfw input'}));
+  krow(box, 'Policy', !fw.loaded ? 'table not loaded: everything is open' : fw.policyDrop ? 'drop · allows ' + (fw.allows || []).map(portName).join(', ') : 'NOT drop: every listener is public', fw.loaded && fw.policyDrop ? 'good' : 'bad');
+  (x.extraAllowed || []).forEach(r => krow(box, portName(r), 'allowed by hostfw but not expected', 'bad'));
+  (fw.broadRules || []).forEach(l => krow(box, 'Broad rule', l, 'bad'));
+  if ((x.shielded || []).length) {
+    box.append(h('div', {class: 'sect', text: 'Listening on all interfaces, blocked by hostfw'}));
+    x.shielded.forEach(r => krow(box, portName(r), `${r.process} on ${r.addr} · consider binding to 127.0.0.1`, 'warn')); }
+}
+const PQ_CLS = {'PQ': 'good', 'PQ-NONSTD': 'good', 'PQ-DRAFT': 'bad', 'CLASSICAL': 'bad', 'UNKNOWN': 'warn', 'ERROR': 'warn'};
+const PQ_LABEL = {'PQ': 'PQ (ML-KEM)', 'PQ-NONSTD': 'PQ (non-NIST)', 'PQ-DRAFT': 'Kyber draft only', 'CLASSICAL': 'CLASSICAL', 'UNKNOWN': 'unknown', 'ERROR': 'error'};
+function renderPqcheck() {
+  const box = hostBox('#pqcheck'); if (!box) return; const q = HS().pqcheck || {};
+  if (!q.ok && !q.results) { emptyBox(box, q.error || 'pqcheck has not run yet'); return; }
+  krow(box, 'Verdict', !q.ok ? 'Last run failed: ' + q.error : q.notPq ? `${q.notPq} service${q.notPq > 1 ? 's' : ''} without post-quantum key exchange`
+    : q.errors ? `All checked services are post-quantum · ${q.errors} could not be checked` : 'Every service negotiates post-quantum key exchange',
+    !q.ok || q.notPq ? 'bad' : q.errors ? 'warn' : 'good');
+  krow(box, 'Last check', `${ago(q.checkedAt)} · ${q.trigger || 'schedule'} · next ${whenShort(q.nextAt * 1000)}`, Date.now() / 1000 - q.checkedAt > 8 * 86400 ? 'warn' : null);
+  const t = h('table'); t.append(h('thead', null, h('tr', null, h('th', {text: 'Service'}), h('th', {text: 'Result'}), h('th', {text: 'Negotiates'}))));
+  const tb = h('tbody');
+  (q.results || []).forEach(r => { const st = h('span', {class: 'status ' + (PQ_CLS[r.status] || 'warn'), text: PQ_LABEL[r.status] || r.status});
+    st.title = r.error || r.note || (r.offeredPq.length ? 'Post-quantum offered: ' + r.offeredPq.join(', ') : 'No post-quantum algorithm offered');
+    tb.append(h('tr', null, h('td', null, `${r.protocol} ${r.host}:${r.port}`, h('div', {class: 'muted mono', style: 'font-size:11px', text: [r.software, r.certificate && 'cert ' + r.certificate].filter(Boolean).join(' · ')})),
+      h('td', null, st), h('td', {class: 'mono', text: r.negotiated || r.error || '—'}))); });
+  t.append(tb); box.append(h('div', {class: 'scroll'}, t));
+  box.append(h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: `pqcheck ${q.version || '?'} · rules ${q.rulesVersion || '?'} · ECDSA/RSA certificates are expected (no public CA issues ML-DSA yet). Run now: vpsdash-hoststatus --pqcheck`}));
+}
+function renderNetaudit() {
+  const box = $('#netaudit'); const hs = HS(); box.replaceChildren();
+  if (!hs) { emptyBox(box, 'Waiting for host status…'); return; }
+  const a = hs.netaudit || {};
+  if (!a.ok && !a.peers) { emptyBox(box, a.error || 'Tailnet audit unavailable'); return; }
+  const stale = a.ageSec > 13 * 3600;
+  krow(box, 'Verdict', !a.ok ? 'Last run failed: ' + a.error : a.drift ? `${a.drift} port${a.drift > 1 ? 's' : ''} reachable beyond the grants` : 'Grants match: only the allowed ports answer', !a.ok || a.drift ? 'bad' : 'good');
+  krow(box, 'Last scan', `${ago(a.finishedAt)} · ${a.scanned} peers · ${dur(a.durationSec)}`, stale ? 'warn' : null);
+  const t = h('table'); t.append(h('thead', null, h('tr', null, h('th', {text: 'Peer'}), h('th', {text: 'Allowed'}), h('th', {text: 'Answered'}))));
+  const tb = h('tbody');
+  (a.peers || []).forEach(p => { const ans = h('td');
+    if (!p.online) ans.append(h('span', {class: 'status off', text: 'offline, not scanned'}));
+    else { (p.reachable || []).forEach(r => { const bad = (p.unexpected || []).includes(r.port);
+        const c = h('span', {class: 'status ' + (bad ? 'bad' : r.peerapi ? 'off' : 'good'), text: r.port + (r.peerapi ? ' PeerAPI' : '') + (r.state === 'closed' ? ' (closed)' : '')});
+        c.title = r.peerapi ? 'Tailscale PeerAPI (Taildrop/peer DNS): bypasses the ACL filter by design and authorizes requests itself' : bad ? 'Not in the grants for tag:vps' : 'Allowed by the grants';
+        ans.append(c, ' '); });
+      (p.expectedDown || []).forEach(n => ans.append(h('span', {class: 'status warn', text: n + ' not answering'}), ' '));
+      if (!(p.reachable || []).length) ans.append(h('span', {class: 'status good', text: 'nothing'})); }
+    tb.append(h('tr', null, h('td', null, p.name, h('div', {class: 'muted mono', style: 'font-size:11px', text: p.ip})),
+      h('td', {class: 'mono', text: p.expected.length ? p.expected.join(', ') : 'none'}), ans)); });
+  t.append(tb); box.append(h('div', {class: 'scroll'}, t));
+  box.append(h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: 'Expected ports: /etc/vpsdash-netaudit/expected.json. Run now: systemctl start vpsdash-netaudit'}));
+}
+
+function peerName(ip) { const ts = LIVE?.tailscale; if (!ts?.ok) return null;
+  return [...(ts.peers || []), ts.self].find(p => p && p.ip === ip)?.name || null; }
+function renderSsh() {
+  const box = hostBox('#ssh'); if (!box) return; const s = HS().ssh || {};
+  if (!s.ok && !s.logins) { emptyBox(box, s.error || 'SSH status unavailable'); return; }
+  const pub = (s.logins || []).filter(l => l.src === 'public' || l.src === 'unknown');
+  const mini = h('div', {class: 'mini'},
+    h('div', null, h('div', {class: 'n', text: nf(s.logins7d || 0)}), h('div', {class: 'k'}, 'logins · 7 days', h('br'),
+      h('span', {class: 'status ' + (pub.length ? 'bad' : 'good'), text: pub.length ? `${pub.length} from a public IP` : 'all from tailnet/home'}))),
+    h('div', null, h('div', {class: 'n', text: nf(s.failed24h || 0)}), h('div', {class: 'k', text: `failed · 24 h, from ${nf(s.failedIps24h || 0)} IPs (${nf(s.failed7d || 0)} in 7 days)`})));
+  box.append(mini);
+  if (s.failedHourly) { const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('height', 46); box.append(svg);
+    requestAnimationFrame(() => { const W = svg.clientWidth || 300, H = 46, n = s.failedHourly.length, mx = Math.max(1, ...s.failedHourly), bw = W / n;
+      svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+      s.failedHourly.forEach((v, i) => { const bh = v / mx * (H - 14);
+        const r = el('rect', {x: i * bw + 1, y: H - 12 - bh, width: Math.max(1, bw - 2), height: Math.max(v ? 1 : 0, bh), rx: 1, fill: css('--s2')}, svg);
+        const hit = el('rect', {x: i * bw, y: 0, width: bw, height: H, fill: 'transparent'}, svg);
+        onHover(hit, e => showTip(e, `${23 - i} h ago`, [[css('--s2'), nf(v), 'failed attempts']]));
+        hit.addEventListener('pointerleave', hideTip); });
+      el('text', {x: 0, y: H - 1}, svg).textContent = '24 h ago'; el('text', {x: W, y: H - 1, 'text-anchor': 'end'}, svg).textContent = 'now'; }); }
+  box.append(h('div', {class: 'sect', text: 'Recent logins'}));
+  if (!(s.logins || []).length) krow(box, '—', 'no successful logins in 7 days');
+  (s.logins || []).slice(0, 6).forEach(l => {
+    const who = l.src === 'tailnet' ? (peerName(l.ip) || 'tailnet') : l.src === 'home' ? 'home IP' : l.src === 'local' ? 'localhost' : 'PUBLIC IP';
+    krow(box, whenShort(l.t), `${l.user} · ${who} ${l.ip}` + (l.key ? ` · ${l.key}` : ` · ${l.method}`), l.src === 'public' || l.src === 'unknown' ? 'bad' : 'good'); });
+  if ((s.sessions || []).length) krow(box, 'Open now', s.sessions.map(x => `${x.user}${x.from ? ' from ' + (peerName(x.from) || x.from) : ''}`).join(', '));
+  if ((s.topIps24h || []).length) {
+    box.append(h('div', {class: 'sect', text: 'Top failed sources · 24 h'}));
+    const t = h('table'); const tb = h('tbody');
+    s.topIps24h.forEach(([ip, n, ban]) => tb.append(h('tr', null, h('td', {class: 'mono', text: ip}), h('td', {'data-num': '', text: nf(n)}),
+      h('td', null, h('span', {class: 'status ' + (ban ? 'good' : 'warn'), text: ban === 'local' ? 'banned' : ban === 'community' ? 'on blocklist' : 'not banned'})))));
+    t.append(tb); box.append(t);
+    if (s.topUsers24h?.length) box.append(h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: 'Usernames tried: ' + s.topUsers24h.map(([u, n]) => `${u} (${n})`).join(', ')}));
+  }
+  setText('#sshSub', `Key-only root login. Successful logins (7 days) and failed attempts (24 h).` + (s.ok ? '' : ' Journal read failed; showing the last data.'));
+}
+
+function renderErrors() {
+  const t = LIVE?.traffic, tb = $('#errTable tbody'); tb.replaceChildren();
+  if (!t?.ok) { tb.append(h('tr', null, h('td', {colspan: 5, class: 'muted', text: t ? t.error : 'Waiting for NPM logs…'}))); emptySvg($('#errChart'), ''); return; }
+  const day = range !== '24h', n = day ? +range : 24, pick = (x, k) => day ? x['d' + k].slice(-n) : x['h' + k];
+  const req = x => (day ? x.daily.slice(-n) : x.hourly).reduce((a, b) => a + b, 0);
+  const sum = a => a.reduce((x, y) => x + y, 0);
+  const sl = trafficSlice();
+  t.hosts.forEach((x, i) => {
+    const r = req(x), e5 = sum(pick(x, 5)), e4 = sum(pick(x, 4));
+    const codes = (x.codes5 || []).map(([c, k]) => `${c}×${nf(k)}`).join(' ');
+    const last = x.last5 ? whenShort(x.last5) + (codes ? ` · 14 d: ${codes}` : '') : 'none in 14 days';
+    const name = h('span', {class: 'status', text: x.domain}); name.style.setProperty('--c', `var(${HOST_COLORS[i] || '--axis'})`);
+    tb.append(h('tr', null, h('td', null, name, h('div', {class: 'sub2', text: 'last 5xx: ' + last})), h('td', {'data-num': '', text: nf(r)}),
+      h('td', {'data-num': '', class: e5 ? 'bad' : '', text: nf(e5)}), h('td', {'data-num': '', text: r ? nf(e5 / r * 100, 2) + '%' : '—'}),
+      h('td', {'data-num': '', text: r ? nf(e4 / r * 100, 1) + '%' : '—'}))); });
+  const series = t.hosts.map((x, i) => ({name: x.domain, color: HOST_COLORS[i] || '--axis', data: pick(x, 5)}));
+  lineChart($('#errChart'), sl.labels, series, {tipLabels: sl.long, emptyMsg: 'No data'});
+  fillTable($('#errDataTable'), ['When', ...t.hosts.map(x => x.domain.split('.')[0] + ' 5xx')], sl.labels.map((_, i) => [sl.long[i], ...series.map(s => nf(s.data[i]))]));
+}
+
+function renderDockwatch() {
+  const box = hostBox('#dw'); if (!box) return; const d = HS().dockwatch || {};
+  if (!d.ok) { emptyBox(box, d.error || 'Dockwatch status unavailable'); return; }
+  const last = (d.sessions || []).slice(-1)[0];
+  krow(box, 'Container', d.running ? 'running · started ' + ago(d.startedAt) : 'NOT running', d.running ? 'good' : 'bad');
+  krow(box, 'Last check', last ? `${whenShort(last.t)} · scanned ${last.scanned}, updated ${last.updated}, failed ${last.failed}` : 'none yet since the logs start', last && last.failed ? 'bad' : null);
+  krow(box, 'Next check', d.nextRun ? `${whenShort(d.nextRun)} (every ${nf(d.interval / 3600)} h)` : 'unknown');
+  const ups = (d.updates || []).slice().reverse();
+  box.append(h('div', {class: 'sect', text: `Images replaced · last 90 days (${ups.length}${ups.length >= 20 ? '+' : ''})`}));
+  if (!ups.length) krow(box, '—', 'no updates');
+  ups.slice(0, 6).forEach(u => krow(box, whenShort(u.t), u.error ? u.error : u.image.replace(/^docker\.io\//, ''), u.error ? 'bad' : null));
+  const imgs = d.images || [];
+  if (imgs.length) { box.append(h('div', {class: 'sect', text: 'Running images'}));
+    const t = h('table'); t.append(h('thead', null, h('tr', null, h('th', {text: 'Container'}), h('th', {'data-num': '', text: 'Image built'}), h('th', {'data-num': '', text: 'Recreated'}))));
+    const tb = h('tbody'); imgs.forEach(i => tb.append(h('tr', null,
+      h('td', null, h('div', {text: i.container}), h('div', {class: 'mono muted', text: i.image})),
+      h('td', {'data-num': '', text: ago(i.imageCreated)}), h('td', {'data-num': '', text: ago(i.containerCreated)}))));
+    t.append(tb); box.append(h('div', {class: 'xscroll'}, t)); }
+}
+
+const GB = b => b / 1e9;
+function renderBandwidth() {
+  const b = LIVE?.bandwidth, box = $('#bw'); box.replaceChildren();
+  if (!b?.ok) { emptyBox(box, b ? b.error : 'Waiting for Beszel…'); emptySvg($('#bwChart'), ''); return; }
+  const cap = b.capBytes, pct = cap ? b.total / cap * 100 : null, ppct = cap && b.projected ? b.projected / cap * 100 : null;
+  const monthName = new Date(b.monthStart).toLocaleDateString('en-US', {month: 'long'});
+  const big = h('div', {class: 'mini'},
+    h('div', null, h('div', {class: 'n', text: nf(GB(b.total), 1) + ' GB'}), h('div', {class: 'k', text: cap ? `of ${nf(GB(cap))} GB · ${nf(pct, 1)}% used` : 'no cap set (BANDWIDTH_CAP_GB)'})),
+    h('div', null, h('div', {class: 'n', text: b.projected ? '≈ ' + nf(GB(b.projected), 0) + ' GB' : '—'}),
+      h('div', {class: 'k'}, h('span', {class: 'status ' + (ppct == null ? 'off' : ppct < 70 ? 'good' : ppct < 95 ? 'warn' : 'bad'),
+        text: `projected for ${monthName}` + (ppct != null ? ` · ${nf(ppct, 1)}% of cap` : '')}))));
+  const meter = h('div', {class: 'meter'}); const fill = h('i'); fill.style.width = Math.min(100, pct || 0) + '%';
+  if (ppct != null && ppct >= 95) fill.style.background = 'var(--critical)'; else if (ppct != null && ppct >= 70) fill.style.background = 'var(--warning)';
+  meter.append(fill); box.append(big, meter);
+  krow(box, 'Sent / received', `${nf(GB(b.sent), 1)} GB out · ${nf(GB(b.received), 1)} GB in`);
+  setText('#bwSub', `${b.iface} sent + received since ${monthName} 1, estimated from Beszel's 8 h / 2 h / 10 min averages (counted to ${fmtTime(new Date(b.coveredUntil))}). Assumes a calendar-month billing cycle and that both directions count.`);
+  const labels = b.daily.map(d => fmtDay(dayOf(d.day))), long = b.daily.map(d => dayOf(d.day).toLocaleDateString('en-US', {weekday: 'short', month: 'short', day: 'numeric'}));
+  barChart($('#bwChart'), labels, long, b.daily.map(d => GB(d.sent + d.received)), ' GB');
+  fillTable($('#bwTable'), ['Day', 'Sent GB', 'Received GB', 'Total GB'], b.daily.map((d, i) => [long[i], nf(GB(d.sent), 1), nf(GB(d.received), 1), nf(GB(d.sent + d.received), 1)]));
+}
+function barChart(svg, labels, tips, data, suffix) {
+  svg.replaceChildren(); const W = svg.clientWidth || 500, H = +svg.getAttribute('height'); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const m = {l: 44, r: 8, t: 8, b: 22}, iw = W - m.l - m.r, ih = H - m.t - m.b, n = data.length; if (!n) return emptySvg(svg, 'No data yet');
+  const max = niceMax(Math.max(1, ...data)), bw = iw / n, y = v => m.t + ih - v / max * ih;
+  const g = el('g', {class: 'grid'}, svg);
+  for (let k = 0; k <= 2; k++) { const v = max * k / 2; if (k) el('line', {x1: m.l, x2: W - m.r, y1: y(v), y2: y(v)}, g);
+    el('text', {x: m.l - 6, y: y(v) + 4, 'text-anchor': 'end'}, svg).textContent = short(v) + suffix; }
+  el('line', {class: 'base', x1: m.l, x2: W - m.r, y1: y(0), y2: y(0)}, svg);
+  const step = Math.max(1, Math.ceil(n / Math.max(3, Math.min(7, Math.floor(iw / 60)))));
+  data.forEach((v, i) => { const x = m.l + i * bw, bh = Math.max(v > 0 ? 1 : 0, y(0) - y(v));
+    const r = el('rect', {x: x + 1, y: y(0) - bh, width: Math.max(1, bw - 2), height: bh, rx: 2, fill: css('--s1')}, svg);
+    if (i % step === 0) el('text', {x: x + bw / 2, y: H - 6, 'text-anchor': 'middle'}, svg).textContent = labels[i];
+    const hit = el('rect', {x, y: m.t, width: bw, height: ih, fill: 'transparent'}, svg);
+    onHover(hit, e => { r.setAttribute('opacity', .8); showTip(e, tips[i], [[css('--s1'), nf(v, 1) + suffix, 'transferred']]); });
+    hit.addEventListener('pointerleave', () => { r.removeAttribute('opacity'); hideTip(); }); });
+}
+
+function renderNowPlaying() {
+  const box = $('#np'), P = LIVE?.plex, J = LIVE?.jellyfin; box.replaceChildren();
+  if (!P && !J) { emptyBox(box, 'Waiting for Plex and Jellyfin…'); return; }
+  const sess = [...(P?.ok ? P.sessions : []), ...(J?.ok ? J.sessions : [])];
+  [P, J].filter(x => x && !x.ok).forEach(x => box.append(h('div', {class: 'row'}, h('span', {class: 'status bad v', text: x.error}))));
+  const kbps = sess.reduce((a, s) => a + (s.kbps || 0), 0);
+  setText('#npSub', sess.length ? `${sess.length} stream${sess.length > 1 ? 's' : ''}` + (kbps ? ` · about ${nf(kbps / 1000, 1)} Mbit/s total` : '') : 'Current streams on the media server');
+  if (!sess.length) { box.append(h('div', {class: 'empty', text: 'Nothing playing' + (J?.ok && J.idle ? ` · ${J.idle} idle Jellyfin session${J.idle > 1 ? 's' : ''}` : '')})); return; }
+  sess.forEach(s => {
+    const top = h('div', {class: 'row'}, h('span', {class: 'status ' + (s.state === 'playing' ? 'good' : 'warn'), text: s.title}),
+      h('span', {class: 'r'}, h('span', {class: 'tag', text: s.server}), h('span', {text: s.state || ''})));
+    top.style.borderBottom = '0';
+    const det = [s.user, s.client, s.method, s.quality ? s.quality + (/^\d+$/.test(s.quality) ? 'p' : '') : null, s.kbps ? nf(s.kbps / 1000, 1) + ' Mbit/s' : null,
+      s.location ? (s.location === 'lan' ? 'on LAN' : 'remote') : null].filter(Boolean).join(' · ');
+    const meter = h('div', {class: 'meter'}); const f = h('i'); f.style.width = Math.round((s.progress || 0) * 100) + '%'; meter.append(f); meter.style.marginTop = '4px';
+    box.append(h('div', {style: 'padding:4px 0 10px;border-bottom:1px solid var(--border)'}, top, h('div', {class: 'muted', style: 'font-size:12px', text: det}), meter)); });
+}
+
+// ---------- Layout: function tabs + movable cards (saved in localStorage) ----------
+const TABS = [['status', 'Status'], ['security', 'Security'], ['traffic', 'Traffic & network'], ['system', 'System']];
+const TAB_SHORT = {traffic: 'Traffic'};
+const TAB_ICON = {
+  status: 'M3 12h4l2.5-6 4 12 2.5-6H21',
+  security: 'M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z M9 12l2 2 4-4',
+  traffic: 'M4 17l5-5 4 4 7-8 M15 8h5v5',
+  system: 'M6 6h12v12H6z M9 9h6v6H9z M9 3v3 M15 3v3 M9 18v3 M15 18v3 M3 9h3 M3 15h3 M18 9h3 M18 15h3'};
+const tabIcon = t => { const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'ico'); svg.setAttribute('aria-hidden', 'true');
+  el('path', {d: TAB_ICON[t]}, svg); return svg; };
+const DEFAULT_LAYOUT = {
+  kpi: ['t-cpu', 't-mem', 't-disk', 't-mon', 't-req', 't-ban'],
+  tabs: {
+    status: ['monitors', 'nowplaying', 'backup', 'bandwidth'],
+    security: ['geomap', 'prot', 'ssh', 'banlist', 'exposure', 'netaudit', 'pqcheck', 'banscen'],
+    traffic: ['requests', 'scanner', 'errors', 'topology', 'tailnet', 'peers'],
+    system: ['cpu', 'mem', 'disk', 'services', 'memctr', 'maint', 'dockwatch'],
+  }};
+const SPAN = {geomap: 12, exposure: 6, netaudit: 6, pqcheck: 6, monitors: 4, nowplaying: 4, backup: 4, bandwidth: 12, prot: 4, ssh: 4, banlist: 4, banscen: 12,
+  requests: 8, scanner: 4, errors: 7, topology: 5, tailnet: 12, peers: 12, cpu: 4, mem: 4, disk: 4, services: 8, memctr: 4, maint: 6, dockwatch: 6};
+const CARDS = {}; document.querySelectorAll('#root .card[data-card]').forEach(c => { CARDS[c.dataset.card] = c; });
+const isKpi = id => id.startsWith('t-');
+const kpiGrid = h('div', {class: 'grid kpis', id: 'kpis'});
+const nav = h('nav', {class: 'tabs', role: 'tablist', 'aria-label': 'Dashboard sections'});
+const PANELS = {};
+TABS.forEach(([t, label]) => {
+  nav.append(h('button', {role: 'tab', 'data-tab': t, id: 'tab-' + t, 'aria-controls': 'panel-' + t, 'aria-selected': 'false', tabindex: '-1'},
+    tabIcon(t), h('span', {class: 'long', text: label}), h('span', {class: 'short', text: TAB_SHORT[t] || label}), h('i', {class: 'badge'})));
+  PANELS[t] = h('section', {class: 'grid panel', role: 'tabpanel', id: 'panel-' + t, 'data-tab': t, 'aria-labelledby': 'tab-' + t});
+});
+$('#root').replaceChildren(kpiGrid, nav, $('#filters'), ...Object.values(PANELS));
+
+function loadLayout() {
+  let saved = null; try { saved = JSON.parse(localStorage.getItem('layout') || 'null'); } catch (_) {}
+  const out = {kpi: [], tabs: Object.fromEntries(TABS.map(([t]) => [t, []]))}, used = new Set();
+  const take = (ids, dst, kpi) => (ids || []).forEach(id => { if (CARDS[id] && !used.has(id) && isKpi(id) === kpi) { dst.push(id); used.add(id); } });
+  if (saved) { take(saved.kpi, out.kpi, true); TABS.forEach(([t]) => take(saved.tabs?.[t], out.tabs[t], false)); }
+  DEFAULT_LAYOUT.kpi.forEach(id => { if (!used.has(id)) { out.kpi.push(id); used.add(id); } });   // new cards land in their default spot
+  for (const t in DEFAULT_LAYOUT.tabs) DEFAULT_LAYOUT.tabs[t].forEach(id => { if (!used.has(id)) { out.tabs[t].push(id); used.add(id); } });
+  return out;
+}
+function applyLayout(L) {
+  L.kpi.forEach(id => kpiGrid.append(CARDS[id]));
+  for (const t in L.tabs) L.tabs[t].forEach(id => { const c = CARDS[id];
+    c.classList.remove('c2', 'c4', 'c5', 'c6', 'c7', 'c8', 'c12'); c.classList.add('c' + (SPAN[id] || 6)); PANELS[t].append(c); });
+}
+function saveLayout() {
+  const ids = el => [...el.children].map(c => c.dataset.card).filter(Boolean);
+  try { localStorage.setItem('layout', JSON.stringify({kpi: ids(kpiGrid), tabs: Object.fromEntries(TABS.map(([t]) => [t, ids(PANELS[t])]))})); } catch (_) {}
+}
+applyLayout(loadLayout());
+
+// Drag with pointer events (mouse, touch and pen); drop on a tab to move a card there. Arrow keys move a focused grip's card.
+let drag = null;
+const tabAt = (x, y) => document.elementFromPoint(x, y)?.closest('.tabs button');
+Object.values(CARDS).forEach(card => {
+  const g = h('span', {class: 'grip', role: 'button', tabindex: '0', title: 'Drag to move. Drop on a tab name to move it to that tab.',
+    'aria-label': 'Move card: drag it, or use the arrow keys'}, '⠿');
+  card.prepend(g);
+  g.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return; e.preventDefault();
+    drag = {card, kpi: card.parentElement === kpiGrid, tab: null}; card.classList.add('dragging'); document.body.classList.add('is-dragging'); hideTip();
+  });
+  g.addEventListener('keydown', e => {
+    const prev = ['ArrowLeft', 'ArrowUp'].includes(e.key), next = ['ArrowRight', 'ArrowDown'].includes(e.key);
+    if (!prev && !next) return; e.preventDefault();
+    const sib = prev ? card.previousElementSibling : card.nextElementSibling;
+    if (sib) { if (prev) sib.before(card); else sib.after(card); saveLayout(); renderAll(); g.focus(); }
+  });
+});
+
+addEventListener('pointermove', e => {
+  if (!drag) return; const card = drag.card;
+  const tb = !drag.kpi && tabAt(e.clientX, e.clientY);
+  const bottom = getComputedStyle(nav).position === 'fixed' ? nav.getBoundingClientRect().top : innerHeight;
+  if (!tb && !e.target.closest?.('.tabs')) { if (e.clientY < 50) scrollBy(0, -14); else if (e.clientY > bottom - 50 && e.clientY < bottom) scrollBy(0, 14); }
+  nav.querySelectorAll('button.drop').forEach(b => b.classList.remove('drop'));
+  if (tb) { drag.tab = tb.dataset.tab; if (PANELS[drag.tab] !== card.parentElement) tb.classList.add('drop'); return; }
+  drag.tab = null;
+  const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('.card');
+  if (!over || over === card || over.parentElement !== card.parentElement) return;
+  if (card.compareDocumentPosition(over) & Node.DOCUMENT_POSITION_FOLLOWING) over.after(card); else over.before(card);
+});
+function endDrag() {
+  if (!drag) return; const card = drag.card;
+  if (drag.tab && PANELS[drag.tab] !== card.parentElement) PANELS[drag.tab].prepend(card);
+  nav.querySelectorAll('button.drop').forEach(b => b.classList.remove('drop'));
+  card.classList.remove('dragging'); document.body.classList.remove('is-dragging');
+  setTimeout(() => { drag = null; }, 0);  // let the tab click handler see that this was a drag
+  saveLayout(); renderAll(); updateBadges();
+}
+addEventListener('pointerup', endDrag); addEventListener('pointercancel', endDrag);
+
+let TAB = 'status';
+function showTab(t, focus) {
+  if (!PANELS[t]) t = 'status'; TAB = t;
+  for (const k in PANELS) PANELS[k].hidden = k !== t;
+  nav.querySelectorAll('button').forEach(b => { const on = b.dataset.tab === t; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; if (on && focus) b.focus(); });
+  document.querySelectorAll('.fgrp').forEach(f => { f.hidden = !f.dataset.tabs.split(' ').includes(t); });
+  try { localStorage.setItem('tab', t); } catch (_) {}
+  if (location.hash !== '#' + t) history.replaceState(null, '', '#' + t);
+  renderAll();
+}
+nav.addEventListener('click', e => { const b = e.target.closest('button'); if (b && !drag) showTab(b.dataset.tab); });
+nav.addEventListener('keydown', e => {
+  const i = TABS.findIndex(([t]) => t === TAB), n = TABS.length;
+  const j = {ArrowRight: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, Home: 0, End: n - 1}[e.key];
+  if (j != null) { e.preventDefault(); showTab(TABS[j][0], true); }
+});
+addEventListener('hashchange', () => showTab(location.hash.slice(1)));
+$('#resetLayout').onclick = () => { try { localStorage.removeItem('layout'); } catch (_) {} applyLayout(loadLayout()); renderAll(); updateBadges(); };
+function updateBadges() {
+  TABS.forEach(([t]) => { const n = PANELS[t].querySelectorAll('.status.bad').length, b = nav.querySelector(`[data-tab="${t}"] .badge`);
+    b.textContent = n; b.classList.toggle('on', n > 0); b.title = n ? `${n} problem${n > 1 ? 's' : ''} on this tab` : ''; });
+}
+
+// ---------- Polling ----------
+function renderLive() { renderTiles(); renderHistory(); renderMem(); renderMonitors(); renderServices(); renderDetail(); renderTraffic(); renderCrowdsec(); renderPeers(); renderTailnet(); renderBackup();
+  renderMaint(); renderProt(); renderExposure(); renderPqcheck(); renderNetaudit(); renderSsh(); renderGeo(); renderErrors(); renderDockwatch(); renderBandwidth(); renderNowPlaying();
+  if (typeof updateBadges === 'function') updateBadges(); }
+const renderAll = renderLive;
+function setSrc(sel, part, label) {
+  const e = $(sel); e.className = 'status src-pill ' + (!part ? 'off' : part.ok ? 'good' : 'bad');
+  e.textContent = label; e.title = part ? (part.ok ? 'connected' : part.error) : 'not loaded';
+}
+let fetchError = null, timer = null, live = true;
+function hostAlerts() {
+  const hs = LIVE?.host, out = []; if (!hs) return out;
+  if (!hs.ok && hs.error) out.push(hs.error);
+  const p = hs.protection || {}, s = hs.ssh || {}, d = hs.dockwatch || {};
+  if (p.ok) {
+    (p.tables || []).filter(t => !t.loaded).forEach(t => out.push(`Firewall table ${t.family} ${t.name} is not loaded`));
+    if ((p.tables || []).some(t => t.name === 'hostfw' && t.loaded) && !p.hostfwPolicyDrop) out.push('hostfw input policy is not drop');
+    const fb = (p.bouncers || []).find(b => b.firewall);
+    if (!fb) out.push('CrowdSec firewall bouncer is not registered');
+    else if (fb.ageSec == null || fb.ageSec > 600) out.push(`CrowdSec firewall bouncer last pulled ${fb.ageSec == null ? 'never' : ago(Date.now() / 1000 - fb.ageSec)}: bans may not be enforced`);
+    (p.units || []).filter(u => u.active !== 'active').forEach(u => out.push(`${u.unit} is ${u.active}`));
+  }
+  (s.logins || []).filter(l => (l.src === 'public' || l.src === 'unknown') && Date.now() - Date.parse(l.t) < 86400e3)
+    .forEach(l => out.push(`SSH login as ${l.user} from public IP ${l.ip} at ${whenShort(l.t)}`));
+  if (d.ok && !d.running) out.push('Dockwatch is not running');
+  const x = hs.exposure || {};
+  if (x.ok) { (x.unexpected || []).forEach(r => out.push(`Unexpected public port ${portName(r)} (${r.via === 'docker' ? 'Docker: ' + r.container : r.process})`));
+    if (!x.clean && !(x.unexpected || []).length) out.push('Public exposure check: hostfw rules differ from the expected 22/80/443/UDP 41641'); }
+  const na = hs.netaudit || {};
+  if (na.ok && na.drift) out.push(`Tailnet audit: ${na.drift} port${na.drift > 1 ? 's' : ''} reachable from the VPS beyond the grants`);
+  if (na.finishedAt && (!na.ok || na.ageSec > 13 * 3600)) out.push(na.ok ? `Tailnet audit last ran ${ago(na.finishedAt)}` : 'Tailnet audit failed: ' + na.error);
+  const pq = hs.pqcheck || {};
+  if (pq.ok) (pq.results || []).filter(r => !['PQ', 'PQ-NONSTD', 'ERROR'].includes(r.status))
+    .forEach(r => out.push(`Post-quantum check: ${r.protocol} ${r.host}:${r.port} negotiates ${r.negotiated || r.status} (${r.status})`));
+  else if (pq.checkedAt || pq.error) out.push('Post-quantum check failed: ' + pq.error);
+  if (pq.ok && Date.now() / 1000 - pq.checkedAt > 8 * 86400) out.push(`Post-quantum check last ran ${ago(pq.checkedAt)}`);
+  const bw = LIVE?.bandwidth;
+  if (bw?.ok && bw.capBytes && bw.projected > bw.capBytes * 0.8) out.push(`Bandwidth is projected to reach ${Math.round(bw.projected / bw.capBytes * 100)}% of the monthly cap`);
+  return out;
+}
+function renderBanner() {
+  const msgs = [fetchError, ...[LIVE?.beszel, LIVE?.kuma, LIVE?.traffic, LIVE?.crowdsec, LIVE?.tailscale].filter(p => p && !p.ok).map(p => p.error),
+    ...hostAlerts(),
+    ...(LIVE?.backup?.ok && !LIVE.backup.healthy ? ['Backup: ' + (LIVE.backup.lastResult === 'error' ? LIVE.backup.message : `last successful backup ${LIVE.backup.lastSuccess ? LIVE.backup.ageHours + ' hours ago' : 'never'}`)] : [])].filter(Boolean);
+  const b = $('#banner'); b.replaceChildren(); b.classList.toggle('show', msgs.length > 0);
+  msgs.forEach(t => { const d = document.createElement('span'); d.className = 'status warn'; d.textContent = t; b.appendChild(d); });
+}
+async function poll() {
+  try {
+    const r = await fetch('api/live', {cache: 'no-store'});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    LIVE = await r.json(); fetchError = null;
+    const sys = LIVE.beszel?.ok ? LIVE.beszel.systems : [];
+    host = sys.find(s => (s.name || '').toLowerCase() === SITE_NAME.toLowerCase() || /localhost|127\.0\.0\.1/i.test(s.name || '')) || sys[0] || null;
+    if (host) { const i = host.info || {}, n = (host.containers || []).length;
+      setText('#hostmeta', [i.h || SITE_NAME, i.k, i.u != null ? 'up ' + dur(i.u) : null, n ? n + ' containers' : null].filter(Boolean).join(' · ')); }
+    setText('#updated', 'updated ' + new Date(LIVE.at * 1000).toLocaleTimeString('en-US'));
+  } catch (e) {
+    fetchError = 'Dashboard backend unreachable (' + e.message + '). Showing the last data received.';
+    setText('#updated', 'update failed');
+  }
+  setSrc('#stBeszel', LIVE?.beszel, 'Beszel'); setSrc('#stKuma', LIVE?.kuma, 'Uptime Kuma');
+  setSrc('#stNpm', LIVE?.traffic, 'NPM logs'); setSrc('#stCs', LIVE?.crowdsec, 'CrowdSec'); setSrc('#stTs', LIVE?.tailscale, 'Tailscale');
+  { const b = LIVE?.backup, e = $('#stBk'); e.className = 'status src-pill ' + (!b ? 'off' : b.ok && b.healthy ? 'good' : b.ok && b.lastSuccess ? 'warn' : 'bad');
+    e.title = !b ? 'not loaded' : !b.ok ? b.error : b.healthy ? 'last backup ' + b.ageHours + ' h ago' : (b.message || 'stale'); }
+  { const hs = LIVE?.host, e = $('#stHost'), n = hostAlerts().length;
+    e.className = 'status src-pill ' + (!hs ? 'off' : !hs.ok ? 'bad' : n ? 'warn' : 'good');
+    e.title = !hs ? 'not loaded' : n ? hostAlerts().join('\n') : 'collector ' + hs.ageSec + ' s old, all checks pass'; }
+  { const pills = [...document.querySelectorAll('header .src-pill')], bad = pills.filter(p => /\b(bad|warn)\b/.test(p.className)), off = pills.filter(p => p.classList.contains('off'));
+    const a = $('#stAll'); a.className = 'status ' + (bad.some(p => p.classList.contains('bad')) ? 'bad' : bad.length ? 'warn' : off.length === pills.length ? 'off' : 'good');
+    a.textContent = bad.length ? bad.map(p => p.textContent).join(', ') : `${pills.length - off.length}/${pills.length} sources ok`; }
+  renderBanner(); renderLive();
+}
+function schedule() { clearInterval(timer); if (live) timer = setInterval(() => { if (!document.hidden) poll(); }, 15000); }
+$('#live').onclick = e => { live = !live; e.currentTarget.setAttribute('aria-pressed', String(live));
+  e.currentTarget.textContent = live ? '● Live' : '○ Paused'; schedule(); if (live) poll(); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden && live) poll(); });
+
+$('#stAll').onclick = e => { const x = document.querySelector('header').classList.toggle('expanded'); e.currentTarget.setAttribute('aria-expanded', String(x)); };
+$('#tableToggle').onclick = e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true';
+  e.currentTarget.setAttribute('aria-pressed', String(on)); $('#root').classList.toggle('show-table', on);
+  e.currentTarget.textContent = on ? 'Show charts' : 'Show data tables'; if (!on) renderAll(); };
+try { const t = localStorage.getItem('theme'); if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; } catch (_) {}
+$('#theme').onclick = () => { const r = document.documentElement;
+  const dark = r.dataset.theme ? r.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  r.dataset.theme = dark ? 'light' : 'dark'; try { localStorage.setItem('theme', r.dataset.theme); } catch (_) {} renderAll(); };
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderAll);
+let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(renderAll, 120); });
+
+showTab((location.hash.slice(1) in PANELS && location.hash.slice(1)) || (() => { try { return localStorage.getItem('tab'); } catch (_) { return null; } })() || 'status');
+poll(); schedule();
+</script>
+</body>
+</html>
