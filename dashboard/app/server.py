@@ -781,8 +781,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path in ("/", "/index.html"):
             with open(os.path.join(STATIC, "index.html"), "rb") as f:
                 self._send(200, _personalize(f.read(), True), "text/html; charset=utf-8")
-        elif path.lstrip("/") in STATIC_FILES:  # fixed allow-list, no path traversal possible
-            name = path.lstrip("/")
+        elif name := next((n for n in STATIC_FILES if n == path.lstrip("/")), None):
+            # name comes from the allow-list, not the request, so no request data reaches open()
             with open(os.path.join(STATIC, name), "rb") as f:
                 body = f.read()
             self._send(200, _personalize(body, False) if name == "manifest.webmanifest" else body, STATIC_FILES[name])
