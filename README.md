@@ -22,6 +22,7 @@ installed as an app (PWA, needs HTTPS).
 | Where traffic comes from (world map) | same collector, every 10 min → `geo.json` | `python3-maxminddb` + CrowdSec's GeoLite2 DBs |
 | Tailnet grant audit | `vpsdash-netaudit` (root, nmap over `tailscale0`, every 6 h) | `--netaudit` |
 | Backups | `/var/lib/vpsdash-backup/status.json` | `--backup` (restic), or any job that writes that file |
+| Update button (Maintenance card) | `vpsdash-upgrade` (root, on request) | `--update-button` |
 
 Every source is optional. When a source isn't configured, its card says so.
 
@@ -36,7 +37,7 @@ Admin UIs bind to `127.0.0.1` and are published on the tailnet with `tailscale s
 ```bash
 apt install python3 nftables python3-maxminddb      # do NOT enable nftables.service
 git clone https://github.com/FugginOld/vpsdashboard && cd vpsdashboard
-./install.sh                    # add --netaudit and/or --backup if wanted
+./install.sh                    # add --netaudit, --backup and/or --update-button if wanted
 ```
 
 `install.sh` copies the stack to `/opt/stacks/vps-dashboard` (override with `STACK_DIR=`). It
@@ -57,6 +58,24 @@ Then:
 5. Optional, with `--netaudit`: put the ports this server's tag may reach on each peer in
    `/etc/vpsdash-netaudit/expected.json`, and update it whenever a grant changes.
 6. Optional, with `--backup`: fill in `/etc/vpsdash-backup/env` (restic repo + password).
+
+### Update button (optional)
+
+With `--update-button`, the Maintenance card shows **Install N updates** whenever apt has pending
+updates. A click (after a confirm dialog) runs `apt-get update` and
+`apt-get -y --with-new-pkgs upgrade` as root (noninteractive, keeps your config files) and never
+reboots; the Reboot row tells you when one is needed. Docker, CrowdSec and Tailscale upgrades
+restart those services, so the page and tailnet connections may drop for a minute.
+
+How it stays unprivileged: the container's only writable mount is `/var/lib/vpsdash-actions`
+(uid 65534). `POST /api/update` (needs the `X-Dashboard-Action: upgrade` header and same-origin
+`Origin`/`Sec-Fetch-Site`, so other sites can't trigger it) creates `upgrade.request` there. The root
+unit `vpsdash-upgrade.path` sees it and starts the fixed job `vpsdash-upgrade`, which ignores the file's
+contents apart from the `Tailscale-User-Login` of whoever clicked. Status: `/var/lib/vpsdash-hoststatus/upgrade.json`,
+full output: `/var/log/vpsdash-upgrade.log` (root only).
+
+The dashboard has no login of its own: **anyone who can open it can press the button**, so limit who
+reaches it with your tailnet policy. Without `--update-button` the button stays hidden.
 
 ### Host firewall (optional, careful)
 

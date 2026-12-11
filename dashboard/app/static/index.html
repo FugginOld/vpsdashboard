@@ -270,6 +270,10 @@ details { font-size: 12px; margin-top: 4px; }
 details summary { cursor: pointer; color: var(--ink-2); padding: 4px 0; }
 details table td, details table th { padding: 4px 6px; }
 td.bad { color: var(--critical); font-weight: 600; }
+a.repo { font-size: 12px; font-weight: 400; color: var(--ink-2); margin-left: 4px; }
+.upd { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0 4px; }
+.upd button { font-weight: 650; }
+.upd button:disabled { cursor: default; opacity: .6; }
 </style>
 </head>
 <body>
@@ -329,7 +333,7 @@ td.bad { color: var(--critical); font-weight: 600; }
 
     <div data-card="maint" class="card c4 live">
       <h2>Maintenance <span class="src">host · 1 min</span></h2>
-      <p class="sub">Reboots, pending updates and unattended-upgrades. Only Debian-Security installs itself; the rest is manual.</p>
+      <p class="sub">Reboots, pending updates and unattended-upgrades. Debian-Security installs itself overnight; Update installs everything pending now.</p>
       <div id="maint"><div class="empty">Waiting for host status…</div></div>
     </div>
     <div data-card="prot" class="card c4 live">
@@ -790,6 +794,8 @@ function renderServices() {
     const td = (content, isNum) => { const c = document.createElement('td'); if (isNum) c.dataset.num = '';
       if (typeof content === 'string') c.textContent = content; else c.append(...content); tr.appendChild(c); };
     const nm = document.createElement('div'); nm.textContent = s.name;
+    if (s.repo) { const a = h('a', {class: 'repo', href: s.repo, target: '_blank', rel: 'noopener', text: 'repo ↗', title: s.repo});
+      a.onclick = e => e.stopPropagation(); nm.append(' ', a); }
     const im = document.createElement('div'); im.className = 'mono muted'; im.textContent = s.image;
     td([nm, im]);
     const st = document.createElement('span'); st.className = 'status ' + ({running: 'good', 'not reported': 'warn'}[s.status] || 'off'); st.textContent = s.status; td([st]);
@@ -812,6 +818,7 @@ function renderDetail() {
   if (s.live) add('Live', `CPU ${nf(s.cpu ?? 0, 2)}% · mem ${nf(s.mem ?? 0, 0)} MB · net ${rate(s.net)}`);
   if (host?.containersAt) add('Sampled', pdate(host.containersAt).toLocaleString('en-US'));
   if (s.url) { const a = document.createElement('a'); a.href = s.url; a.textContent = s.url; a.target = '_blank'; a.rel = 'noopener'; add('Open', a); }
+  if (s.repo) { const a = document.createElement('a'); a.href = s.repo; a.textContent = s.repo.replace(/^https:\/\//, ''); a.target = '_blank'; a.rel = 'noopener'; add('Source', a); }
   add('Auto-update', s.image.endsWith(':latest') || !s.image.includes(':') ? 'Yes, Dockwatch tracks :latest' : 'Pinned tag');
   d.appendChild(dl);
 }
@@ -1336,13 +1343,45 @@ function renderMaint() {
     krow(box, label, g === 'security' ? v + ' (installs itself overnight)' : v, cls); });
   if (up.length) { const t = h('table'); t.append(h('thead', null, h('tr', null, h('th', {text: 'Package'}), h('th', {text: 'From'}), h('th', {text: 'To'}))));
     const tb = h('tbody'); up.forEach(p => tb.append(h('tr', null, h('td', {class: 'mono', text: p.name}), h('td', {class: 'mono muted', text: p.old}), h('td', {class: 'mono', text: p.new}))));
-    t.append(tb); box.append(h('details', null, h('summary', {text: `All ${up.length} packages · apply with apt upgrade`}), h('div', {class: 'scroll'}, t))); }
+    t.append(tb); box.append(h('details', null, h('summary', {text: `All ${up.length} packages`}), h('div', {class: 'scroll'}, t))); }
+  renderUpdate(box, up);
   krow(box, 'Package lists', m.listsUpdated ? 'refreshed ' + ago(m.listsUpdated) : 'unknown', m.listsUpdated && Date.now() - Date.parse(m.listsUpdated) > 3 * 86400e3 ? 'warn' : null);
   const u = m.unattended || {};
   box.append(h('div', {class: 'sect', text: 'unattended-upgrades'}));
   const bad = (u.lastResult || '').startsWith('error');
   krow(box, 'Last run', u.lastRun ? `${whenShort(u.lastRun)} · ${u.lastResult || '?'}` : 'never', bad ? 'bad' : null);
   krow(box, 'Last install', u.lastInstall ? `${whenShort(u.lastInstall)} · ${u.lastInstallPkgs.join(', ')}` : 'none in the log');
+}
+
+// Update button: POST api/update makes the backend drop a request file that the root unit
+// vpsdash-upgrade.path watches; that runs apt-get upgrade (no reboot). Status: HS().upgrade.
+let updPending = 0;   // set on click until the backend reports the request (or 60 s pass)
+function renderUpdate(box, up) {
+  const u = HS().upgrade || {}; if (!u.available && u.state === 'never') return;
+  const busy = u.queued || u.state === 'running' || (updPending && Date.now() - updPending < 30e3);
+  if (u.queued || u.state === 'running') updPending = 0;
+  const row = h('div', {class: 'upd'});
+  if (busy) {
+    row.append(h('button', {disabled: '', text: u.state === 'running' ? 'Updating…' : 'Queued…'}),
+      h('span', {class: 'muted', text: u.state === 'running' ? `started ${ago(u.startedAt * 1000)}${u.packages ? ' · ' + u.packages.length + ' packages' : ''} · services may restart` : 'waiting for the root job'}));
+  } else if (up.length && u.available) {
+    const b = h('button', {text: `Install ${up.length} update${up.length > 1 ? 's' : ''}`});
+    b.onclick = async () => {
+      const names = ['docker', 'crowdsec', 'tailscale'].filter(g => up.some(p => p.group === g));
+      if (!confirm(`Install all ${up.length} pending updates as root now?` + (names.length ? `\n\nThis includes ${names.join(', ')}: those services restart, so the dashboard and tailnet connections may drop for a minute.` : '') + '\n\nThe server will not reboot by itself.')) return;
+      b.disabled = true;
+      try { const r = await fetch('api/update', {method: 'POST', headers: {'X-Dashboard-Action': 'upgrade'}, cache: 'no-store'});
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) { alert('Update not started: ' + (d.error || r.status)); b.disabled = false; return; }
+        updPending = Date.now(); poll();
+      } catch (e) { alert('Update not started: ' + e); b.disabled = false; } };
+    row.append(b, h('span', {class: 'muted', text: 'runs apt-get upgrade · no reboot'}));
+  }
+  if (row.childNodes.length) box.append(row);
+  if (u.state === 'ok' || u.state === 'error') {
+    const n = (u.packages || []).length;
+    krow(box, 'Last update', `${whenShort(u.finishedAt * 1000)} · ${u.message || u.state}${u.requestedBy ? ' · by ' + u.requestedBy : ''}`, u.state === 'error' ? 'bad' : n ? 'good' : null);
+  }
 }
 
 function renderProt() {

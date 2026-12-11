@@ -1,0 +1,11 @@
+[Unit]
+Description=Install pending apt updates (VPS Dashboard Update button)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vpsdash-upgrade
+TimeoutStartSec=1h
+# Its own unit, so restarting docker/tailscaled/the dashboard mid-upgrade can't kill it.
+KillMode=process

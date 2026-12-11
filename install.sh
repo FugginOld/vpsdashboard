@@ -3,6 +3,7 @@
 #   ./install.sh                 dashboard + host status collector + tailnet traffic accounting
 #   ./install.sh --netaudit      also the 6-hourly tailnet grant audit (needs nmap)
 #   ./install.sh --backup        also the nightly restic backup job (needs restic)
+#   ./install.sh --update-button also the Maintenance card's Update button (root apt upgrade on click)
 # Existing config (.env, services.json, /etc/vpsdash*) is never overwritten. The host firewall
 # (host/etc/nftables-hostfw.nft) is NOT installed: see the README, it can lock you out.
 set -euo pipefail
@@ -10,11 +11,12 @@ cd "$(dirname "$0")"
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
 
 STACK=${STACK_DIR:-/opt/stacks/vps-dashboard}
-NETAUDIT=0; BACKUP=0
+NETAUDIT=0; BACKUP=0; UPDATEBTN=0
 for a in "$@"; do
   case $a in
     --netaudit) NETAUDIT=1 ;;
     --backup) BACKUP=1 ;;
+    --update-button) UPDATEBTN=1 ;;
     *) echo "unknown option $a"; exit 1 ;;
   esac
 done
@@ -60,6 +62,13 @@ if [ $BACKUP = 1 ]; then
   mkdir -p /etc/vpsdash-backup; chmod 700 /etc/vpsdash-backup
   [ -e /etc/vpsdash-backup/env ] || { install -m 600 host/etc/backup.env.example /etc/vpsdash-backup/env; echo "created /etc/vpsdash-backup/env: fill it in"; }
   UNITS="$UNITS vpsdash-backup.timer"
+fi
+
+if [ $UPDATEBTN = 1 ]; then
+  install -m 755 host/sbin/vpsdash-upgrade /usr/local/sbin/
+  install -m 644 host/systemd/vpsdash-upgrade.{service,path} /etc/systemd/system/
+  install -d -o 65534 -g 65534 -m 0700 /var/lib/vpsdash-actions   # the container's only writable folder
+  UNITS="$UNITS vpsdash-upgrade.path"
 fi
 
 systemctl daemon-reload

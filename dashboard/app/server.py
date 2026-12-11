@@ -41,6 +41,7 @@ NPM_HOSTS = os.environ.get("NPM_PROXY_HOSTS", "/npm/proxy_host")
 HISTORY_POINTS = int(os.environ.get("HISTORY_POINTS", "60"))
 SITE_NAME = os.environ.get("SITE_NAME") or socket.gethostname()   # page title; also picks the Beszel system by name
 SERVICES_FILE = os.environ.get("SERVICES_FILE", "/config/services.json")
+ACTIONS_DIR = os.environ.get("ACTIONS_DIR", "/actions")   # writable by uid 65534; a root .path unit watches it
 TRAFFIC_DAYS = 14
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 
@@ -441,12 +442,47 @@ def fetch_host():
         out["netaudit"] = {"ok": False, "error": "Tailnet audit has not run yet (vpsdash-netaudit.timer)"}
     except Exception as e:
         out["netaudit"] = {"ok": False, "error": f"Tailnet audit unreadable: {type(e).__name__}"}
+    out["upgrade"] = upgrade_status()
     if age >= 300:
         out["error"] = f"Host status is {int(age // 60)} min old: check vpsdash-hoststatus.timer"
     crowdsec.get()  # make sure the ban sets are fresh
     ssh = out["ssh"]
     ssh["topIps24h"] = [[ip, n, _ban_state(ip)] for ip, n in ssh.get("topIps24h") or []]
     return out
+
+
+# ---------------- Update button: a request file for the root vpsdash-upgrade.path unit ----------------
+UPGRADE_REQ = os.path.join(ACTIONS_DIR, "upgrade.request")
+
+
+def upgrade_status():
+    try:
+        with open(os.path.join(os.path.dirname(HOST_STATUS), "upgrade.json")) as f:
+            st = json.load(f)
+    except FileNotFoundError:
+        st = {"state": "never"}
+    except Exception as e:
+        st = {"state": "error", "message": f"upgrade status unreadable: {type(e).__name__}"}
+    st["queued"] = os.path.exists(UPGRADE_REQ)
+    st["available"] = os.path.isdir(ACTIONS_DIR) and os.access(ACTIONS_DIR, os.W_OK)
+    return st
+
+
+def request_upgrade(by):
+    """Create the request file. Its only content is who asked; the root job ignores everything else."""
+    st = upgrade_status()
+    if not st["available"]:
+        return 503, {"ok": False, "error": "Update button not set up (actions directory missing)"}
+    if st["queued"] or st.get("state") == "running":
+        return 409, {"ok": False, "error": "An update is already queued or running"}
+    try:
+        fd = os.open(UPGRADE_REQ, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except FileExistsError:
+        return 409, {"ok": False, "error": "An update is already queued"}
+    with os.fdopen(fd, "w") as f:
+        json.dump({"at": time.time(), "by": by}, f)
+    hoststatus.at = 0   # show "queued" on the next poll
+    return 202, {"ok": True}
 
 
 def fetch_geo():
@@ -791,6 +827,22 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, f.read(), "image/svg+xml")
         else:
             self._send(404, b"not found", "text/plain")
+
+    def do_POST(self):
+        path = self.path.split("?", 1)[0]
+        if path != "/api/update":
+            return self._send(404, b"not found", "text/plain")
+        # CSRF guard: the custom header forces a CORS preflight, which this server never answers, and a
+        # browser's Origin/Sec-Fetch-Site must say same-origin. Reachable only via localhost / tailscale serve.
+        host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or ""
+        origin = self.headers.get("Origin")
+        site = self.headers.get("Sec-Fetch-Site")
+        if self.headers.get("X-Dashboard-Action") != "upgrade" or (site and site != "same-origin") \
+                or (origin and urllib.parse.urlsplit(origin).netloc.lower() != host.lower()):
+            return self._send(403, b'{"ok": false, "error": "forbidden"}', "application/json")
+        by = self.headers.get("Tailscale-User-Login") or self.headers.get("Tailscale-User-Name") or None
+        code, body = request_upgrade(by)
+        self._send(code, json.dumps(body).encode(), "application/json")
 
     def log_message(self, *a):
         pass

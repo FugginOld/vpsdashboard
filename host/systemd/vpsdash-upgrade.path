@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for the VPS Dashboard's Update button request
+
+[Path]
+PathExists=/var/lib/vpsdash-actions/upgrade.request
+Unit=vpsdash-upgrade.service
+
+[Install]
+WantedBy=paths.target

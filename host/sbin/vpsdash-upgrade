@@ -1,0 +1,89 @@
+#!/usr/bin/python3 -I
+"""Install every pending apt update, on request from the VPS Dashboard's Update button.
+
+Started (as root) by vpsdash-upgrade.path when the dashboard container (uid 65534) creates
+/var/lib/vpsdash-actions/upgrade.request. The file's contents are ignored apart from a short
+"requested by" note shown on the card, so the request can only ever start this one fixed job.
+Status goes to /var/lib/vpsdash-hoststatus/upgrade.json (0644, no secrets), the full apt output to
+/var/log/vpsdash-upgrade.log (root only). Never reboots: the Maintenance card shows reboot-required.
+Manual run: systemctl start vpsdash-upgrade.service
+"""
+import json, os, re, subprocess, time
+
+REQ = "/var/lib/vpsdash-actions/upgrade.request"
+OUT = "/var/lib/vpsdash-hoststatus/upgrade.json"
+LOG = "/var/log/vpsdash-upgrade.log"
+ENV = {**os.environ, "DEBIAN_FRONTEND": "noninteractive", "APT_LISTCHANGES_FRONTEND": "none", "NEEDRESTART_MODE": "l"}
+APT = ["apt-get", "-q", "-o", "DPkg::Lock::Timeout=900", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"]
+_INST = re.compile(r"^Inst (\S+) (?:\[(\S+)\] )?\((\S+)")
+
+
+def write(doc):
+    tmp = OUT + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(doc, f)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, OUT)
+
+
+def take_request():
+    """Read the short requester note (never follow a symlink), then remove the request."""
+    by = None
+    try:
+        fd = os.open(REQ, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            if os.fstat(fd).st_size <= 4096:
+                by = json.loads(os.read(fd, 4096) or b"{}").get("by")
+        finally:
+            os.close(fd)
+    except Exception:
+        pass
+    try:
+        os.unlink(REQ)
+    except FileNotFoundError:
+        pass
+    by = re.sub(r"[^\w@.+\- ]", "", str(by))[:80] if by else None
+    return by
+
+
+def run(cmd, log):
+    log.write(f"\n$ {' '.join(cmd)}\n"); log.flush()
+    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=ENV, timeout=3000)
+    log.write(p.stdout); log.flush()
+    return p.returncode, p.stdout
+
+
+def main():
+    by = take_request()
+    doc = {"state": "running", "startedAt": time.time(), "requestedBy": by}
+    write(doc)
+    with open(LOG, "a") as log:
+        os.chmod(LOG, 0o600)
+        log.write(f"\n===== {time.strftime('%F %T %Z')} requested by {by or 'unknown'}\n")
+        try:
+            code, out = run(APT + ["update"], log)
+            if code != 0:
+                raise RuntimeError("apt-get update failed")
+            code, out = run(APT + ["-s", "--with-new-pkgs", "upgrade"], log)
+            if code != 0:
+                raise RuntimeError("apt-get could not plan the upgrade")
+            plan = [{"name": m[1], "old": m[2], "new": m[3]} for m in (_INST.match(l) for l in out.splitlines()) if m]
+            doc["packages"] = plan
+            write(doc)
+            if plan:
+                code, out = run(APT + ["-y", "--with-new-pkgs", "upgrade"], log)
+                if code != 0:
+                    tail = [l for l in out.splitlines() if l.startswith(("E:", "dpkg: error"))][-1:]
+                    raise RuntimeError("apt-get upgrade failed" + (": " + tail[0][:160] if tail else ""))
+            doc.update(state="ok", message=f"Installed {len(plan)} package{'s' if len(plan) != 1 else ''}" if plan else "Nothing to install")
+        except Exception as e:
+            doc.update(state="error", message=str(e)[:200])
+        doc["finishedAt"] = time.time()
+        doc["rebootRequired"] = os.path.exists("/run/reboot-required")
+        log.write(f"----- {doc['state']}: {doc.get('message')}\n")
+    write(doc)
+    subprocess.run(["systemctl", "start", "--no-block", "vpsdash-hoststatus.service"])  # refresh the card now
+
+
+if __name__ == "__main__":
+    main()

@@ -34,6 +34,10 @@ services:
       - /var/lib/vpsdash-backup:/backup:ro
       # host status, written each minute by the root timer vpsdash-hoststatus
       - /var/lib/vpsdash-hoststatus:/hoststatus:ro
+      # Update button (optional, install.sh --update-button): the only writable mount. The backend drops
+      # upgrade.request here; the root vpsdash-upgrade.path unit runs /usr/local/sbin/vpsdash-upgrade.
+      # Without it the folder is root-owned, the container can't write it, and the button stays hidden.
+      - /var/lib/vpsdash-actions:/actions
     read_only: true
     user: "65534:65534"
     healthcheck:
