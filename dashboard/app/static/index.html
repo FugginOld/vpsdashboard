@@ -200,6 +200,9 @@ footer { color: var(--ink-2); font-size: 12px; margin-top: 24px; }
   background: var(--critical); color: #fff; display: none; text-align: center; }
 .tabs .badge.on { display: inline-block; }
 .grid.panel[hidden] { display: none; }
+/* Masonry: 1px rows; each card spans its own content height (+ gap), set by fitCards() */
+.grid.panel { grid-auto-rows: 1px; row-gap: 0; }
+.grid.panel > .card { align-self: start; }
 @media (max-width: 640px) {
   .kpis { gap: 8px; } .kpis .c2 { grid-column: span 4; } .kpis .card { padding: 10px; }
   .kpis .tile .v { font-size: 19px; } .kpis .tile .k, .kpis .tile .d { font-size: 11px; } .kpis .grip { top: 4px; right: 4px; }
@@ -1856,6 +1859,18 @@ function saveLayout() {
   try { localStorage.setItem('layout', JSON.stringify({kpi: ids(kpiGrid), tabs: Object.fromEntries(TABS.map(([t]) => [t, ids(PANELS[t])]))})); } catch (_) {}
 }
 applyLayout(loadLayout());
+
+// Masonry sizing: every tab card spans as many 1px grid rows as it is tall, so cards don't stretch
+// to the tallest card in their row and the next card fills the space below a short one.
+const fitRO = new ResizeObserver(entries => { for (const e of entries) fitCard(e.target); });
+function fitCard(c) {
+  const p = c.parentElement;
+  if (!p?.classList.contains('panel')) { c.style.gridRowEnd = ''; return; }
+  const ht = c.getBoundingClientRect().height; if (!ht) return;   // hidden tab: sized when shown
+  const span = 'span ' + Math.ceil(ht + (parseFloat(getComputedStyle(p).columnGap) || 16));
+  if (c.style.gridRowEnd !== span) c.style.gridRowEnd = span;
+}
+Object.values(CARDS).forEach(c => fitRO.observe(c));
 
 // Drag with pointer events (mouse, touch and pen); drop on a tab to move a card there. Arrow keys move a focused grip's card.
 let drag = null;
