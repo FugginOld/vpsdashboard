@@ -41,7 +41,9 @@ NPM_HOSTS = os.environ.get("NPM_PROXY_HOSTS", "/npm/proxy_host")
 HISTORY_POINTS = int(os.environ.get("HISTORY_POINTS", "60"))
 SITE_NAME = os.environ.get("SITE_NAME") or socket.gethostname()   # page title; also picks the Beszel system by name
 SERVICES_FILE = os.environ.get("SERVICES_FILE", "/config/services.json")
-ACTIONS_DIR = os.environ.get("ACTIONS_DIR", "/actions")   # writable by uid 65534; a root .path unit watches it
+ACTIONS_DIR = os.environ.get("ACTIONS_DIR", "/actions")
+DOCKWATCH_URL = os.environ.get("DOCKWATCH_URL", "http://127.0.0.1:8097").rstrip("/")   # Dockwatch HTTP API (localhost publish)
+DOCKWATCH_TOKEN = os.environ.get("DOCKWATCH_API_TOKEN", "")   # writable by uid 65534; a root .path unit watches it
 TRAFFIC_DAYS = 14
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 
@@ -408,6 +410,14 @@ def fetch_backup():
     last = st.get("lastSuccess")
     st["ageHours"] = round((time.time() - last) / 3600, 1) if last else None
     st["healthy"] = bool(last) and st["ageHours"] <= 26 and st.get("lastResult") == "ok"
+    # monthly restore drill (vpsdash-restore-test), same directory
+    try:
+        with open(os.path.join(os.path.dirname(BACKUP_STATUS), "restore-test.json")) as f:
+            st["restoreTest"] = json.load(f)
+    except FileNotFoundError:
+        st["restoreTest"] = None
+    except Exception as e:
+        st["restoreTest"] = {"result": "error", "message": f"unreadable: {type(e).__name__}"}
     return {"ok": True, **st}
 
 # ---------------- Host status (written every minute by the root timer vpsdash-hoststatus) ----------------
@@ -431,7 +441,9 @@ def fetch_host():
     clean = lambda d: {k: v for k, v in (d or {}).items() if not k.startswith("_")}
     out = {"ok": age < 300, "ageSec": int(age), "maintenance": clean(st.get("maintenance")),
            "protection": clean(st.get("protection")), "ssh": clean(st.get("ssh")), "dockwatch": clean(st.get("dockwatch")),
-           "exposure": clean(st.get("exposure")), "tailnet": clean(st.get("tailnet")), "pqcheck": clean(st.get("pqcheck"))}
+           "exposure": clean(st.get("exposure")), "tailnet": clean(st.get("tailnet")), "pqcheck": clean(st.get("pqcheck")),
+           "containers": clean(st.get("containers")), "dockerDisk": clean(st.get("dockerDisk")),
+           "repoSync": clean(st.get("repoSync"))}
     # Tailnet grant audit, written every 6 h by the root timer vpsdash-netaudit
     try:
         with open(os.path.join(os.path.dirname(HOST_STATUS), "netaudit.json")) as f:
@@ -443,12 +455,24 @@ def fetch_host():
     except Exception as e:
         out["netaudit"] = {"ok": False, "error": f"Tailnet audit unreadable: {type(e).__name__}"}
     out["upgrade"] = upgrade_status()
+    out["reboot"] = reboot_status()
+    out["dockwatchRun"] = {**_dw_run, "available": bool(DOCKWATCH_TOKEN)}
     if age >= 300:
         out["error"] = f"Host status is {int(age // 60)} min old: check vpsdash-hoststatus.timer"
     crowdsec.get()  # make sure the ban sets are fresh
     ssh = out["ssh"]
     ssh["topIps24h"] = [[ip, n, _ban_state(ip)] for ip, n in ssh.get("topIps24h") or []]
     return out
+
+
+def _unit_installed(unit):
+    """True if the host collector watches this unit; it lists only the optional vpsdash units that install.sh installed."""
+    try:
+        with open(HOST_STATUS) as f:
+            units = (json.load(f).get("protection") or {}).get("units") or []
+        return any(u.get("unit") == unit for u in units)
+    except Exception:
+        return False
 
 
 # ---------------- Update button: a request file for the root vpsdash-upgrade.path unit ----------------
@@ -464,7 +488,7 @@ def upgrade_status():
     except Exception as e:
         st = {"state": "error", "message": f"upgrade status unreadable: {type(e).__name__}"}
     st["queued"] = os.path.exists(UPGRADE_REQ)
-    st["available"] = os.path.isdir(ACTIONS_DIR) and os.access(ACTIONS_DIR, os.W_OK)
+    st["available"] = os.path.isdir(ACTIONS_DIR) and os.access(ACTIONS_DIR, os.W_OK) and _unit_installed("vpsdash-upgrade.path")
     return st
 
 
@@ -483,6 +507,89 @@ def request_upgrade(by):
         json.dump({"at": time.time(), "by": by}, f)
     hoststatus.at = 0   # show "queued" on the next poll
     return 202, {"ok": True}
+
+
+# ---------------- Check now: run a Dockwatch scan through its HTTP API (in a thread; a scan can take minutes) ----------------
+_dw_run = {"state": "idle"}
+_dw_lock = threading.Lock()
+
+
+def _dockwatch_scan():
+    try:
+        req = urllib.request.Request(DOCKWATCH_URL + "/v1/update", method="POST", data=b"",
+                                     headers={"Authorization": f"Bearer {DOCKWATCH_TOKEN}"})
+        with urllib.request.urlopen(req, timeout=1800) as r:   # returns when the scan is done
+            r.read()
+        _dw_run.update(state="ok", finishedAt=time.time())
+    except urllib.error.HTTPError as e:
+        _dw_run.update(state="error", finishedAt=time.time(), message=f"Dockwatch API answered {e.code}" + (" (token mismatch?)" if e.code == 401 else ""))
+    except Exception as e:
+        # Dockwatch may recreate itself mid-scan when its own image is updated
+        _dw_run.update(state="error", finishedAt=time.time(), message=f"{type(e).__name__}: {str(e)[:120]}")
+    hoststatus.at = 0   # show the result on the next poll
+
+
+def request_dockwatch(by):
+    if not DOCKWATCH_TOKEN:
+        return 503, {"ok": False, "error": "Check now not set up (DOCKWATCH_API_TOKEN missing)"}
+    with _dw_lock:
+        if _dw_run.get("state") == "running":
+            return 409, {"ok": False, "error": "A Dockwatch scan is already running"}
+        _dw_run.clear(); _dw_run.update(state="running", startedAt=time.time(), requestedBy=by)
+    threading.Thread(target=_dockwatch_scan, daemon=True).start()
+    hoststatus.at = 0
+    return 202, {"ok": True}
+
+
+REBOOT_REQ = os.path.join(ACTIONS_DIR, "reboot.request")
+
+
+def reboot_status():
+    try:
+        with open(os.path.join(os.path.dirname(HOST_STATUS), "reboot.json")) as f:
+            st = json.load(f)
+    except FileNotFoundError:
+        st = {"state": "never"}
+    except Exception as e:
+        st = {"state": "error", "message": f"reboot status unreadable: {type(e).__name__}"}
+    st["queued"] = os.path.exists(REBOOT_REQ)
+    try:
+        with open("/proc/uptime") as f:   # not namespaced: the host's uptime
+            st["bootedAt"] = time.time() - float(f.read().split()[0])
+    except Exception:
+        pass
+    st["available"] = os.path.isdir(ACTIONS_DIR) and os.access(ACTIONS_DIR, os.W_OK) and _unit_installed("vpsdash-reboot.path")
+    return st
+
+
+def request_reboot(by):
+    """Same pattern as request_upgrade: a request file for the root vpsdash-reboot.path unit."""
+    st, up = reboot_status(), upgrade_status()
+    if not st["available"]:
+        return 503, {"ok": False, "error": "Reboot button not set up (actions directory missing)"}
+    if up["queued"] or up.get("state") == "running":
+        return 409, {"ok": False, "error": "An update is queued or running: reboot after it finishes"}
+    if st["queued"]:
+        return 409, {"ok": False, "error": "A reboot is already queued"}
+    try:
+        fd = os.open(REBOOT_REQ, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except FileExistsError:
+        return 409, {"ok": False, "error": "A reboot is already queued"}
+    with os.fdopen(fd, "w") as f:
+        json.dump({"at": time.time(), "by": by}, f)
+    hoststatus.at = 0
+    return 202, {"ok": True}
+
+
+def fetch_timeline():
+    """Activity timeline, rebuilt every 2 min by vpsdash-hoststatus (timeline.json, no secrets)."""
+    try:
+        with open(os.path.join(os.path.dirname(HOST_STATUS), "timeline.json"), "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return b'{"ok": false, "error": "Timeline not built yet (vpsdash-hoststatus.timer)"}'
+    except Exception as e:
+        return json.dumps({"ok": False, "error": f"Timeline unreadable: {type(e).__name__}"}).encode()
 
 
 def fetch_geo():
@@ -751,6 +858,7 @@ crowdsec = Cached(fetch_crowdsec, 30)
 tailscale = Cached(fetch_tailscale, 5)
 backup = Cached(fetch_backup, 15)
 hoststatus = Cached(fetch_host, 15)
+timeline = Cached(fetch_timeline, 30)
 longhistory = Cached(fetch_longhistory, 300)
 bandwidth = Cached(fetch_bandwidth, 300)
 plex = Cached(fetch_plex, 15)
@@ -810,6 +918,8 @@ class Handler(BaseHTTPRequestHandler):
             out["tailscale"] = tailscale.get()
             out["internet"] = internet.get()
             self._send(200, json.dumps(out).encode(), "application/json")
+        elif path == "/api/timeline":
+            self._send(200, timeline.get(), "application/json")
         elif path == "/api/geo":
             self._send(200, geo.get(), "application/json")
         elif path == "/healthz":
@@ -830,18 +940,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        if path != "/api/update":
+        actions = {"/api/update": ("upgrade", request_upgrade), "/api/reboot": ("reboot", request_reboot),
+                   "/api/dockwatch": ("dockwatch", request_dockwatch)}
+        if path not in actions:
             return self._send(404, b"not found", "text/plain")
+        action, handler = actions[path]
         # CSRF guard: the custom header forces a CORS preflight, which this server never answers, and a
         # browser's Origin/Sec-Fetch-Site must say same-origin. Reachable only via localhost / tailscale serve.
         host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or ""
         origin = self.headers.get("Origin")
         site = self.headers.get("Sec-Fetch-Site")
-        if self.headers.get("X-Dashboard-Action") != "upgrade" or (site and site != "same-origin") \
+        if self.headers.get("X-Dashboard-Action") != action or (site and site != "same-origin") \
                 or (origin and urllib.parse.urlsplit(origin).netloc.lower() != host.lower()):
             return self._send(403, b'{"ok": false, "error": "forbidden"}', "application/json")
         by = self.headers.get("Tailscale-User-Login") or self.headers.get("Tailscale-User-Name") or None
-        code, body = request_upgrade(by)
+        code, body = handler(by)
         self._send(code, json.dumps(body).encode(), "application/json")
 
     def log_message(self, *a):

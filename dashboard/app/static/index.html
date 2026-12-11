@@ -270,6 +270,21 @@ details { font-size: 12px; margin-top: 4px; }
 details summary { cursor: pointer; color: var(--ink-2); padding: 4px 0; }
 details table td, details table th { padding: 4px 6px; }
 td.bad { color: var(--critical); font-weight: 600; }
+.tl { max-height: 560px; overflow-y: auto; }
+.ddbar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--wash); margin: 6px 0 4px; }
+.ddbar span { height: 100%; } .ddbar span + span { border-left: 2px solid var(--surface); }
+.ddleg { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--ink-2); margin-bottom: 6px; }
+.ddleg i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+code.cmd { font-size: 12px; background: var(--wash); padding: 2px 6px; border-radius: 4px; user-select: all; }
+.tl-day { position: sticky; top: 0; background: var(--surface); font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-2); padding: 10px 0 4px; border-bottom: 1px solid var(--border); }
+.tl-ev { display: grid; grid-template-columns: 64px 14px 1fr; gap: 2px 8px; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 13px; align-items: baseline; }
+.tl-ev .tm { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.tl-ev .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--axis); align-self: center; }
+.tl-ev .dot.good { background: var(--good); } .tl-ev .dot.warn { background: var(--warning); } .tl-ev .dot.bad { background: var(--critical); }
+.tl-ev .ttl b { font-weight: 600; } .tl-ev .cat { color: var(--ink-2); font-size: 12px; margin-left: 6px; }
+.tl-ev .det { grid-column: 3; color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .tl-ev { grid-template-columns: 62px 10px 1fr; gap: 2px 6px; } }
+.tl-ev .tm { white-space: nowrap; font-size: 12px; }
 a.repo { font-size: 12px; font-weight: 400; color: var(--ink-2); margin-left: 4px; }
 .upd { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0 4px; }
 .upd button { font-weight: 650; }
@@ -401,7 +416,7 @@ a.repo { font-size: 12px; font-weight: 400; color: var(--ink-2); margin-left: 4p
 
     <div data-card="services" class="card c8 live">
       <h2>Services <span class="src">Beszel · live</span></h2>
-      <p class="sub">Click a column to sort and a row for details. "Not reported" means the container is missing from Beszel's latest sample.</p>
+      <p class="sub">Click a column to sort and a row for details. Status and health come from Docker (every minute); CPU, memory and network from Beszel. Containers not in the list are added at the end.</p>
       <div class="scroll"><table id="svc">
         <thead><tr>
           <th data-k="name">Service <span class="arr"></span></th>
@@ -530,6 +545,17 @@ a.repo { font-size: 12px; font-weight: 400; color: var(--ink-2); margin-left: 4p
         <thead><tr><th>Device</th><th>Tailscale IP</th><th>OS</th><th>Connection</th><th data-num>Received</th><th data-num>Sent</th></tr></thead>
         <tbody></tbody>
       </table></div>
+    </div>
+    <div data-card="timeline" class="card c12 live">
+      <h2>Activity <span class="src">host · 2 min</span></h2>
+      <p class="sub" id="tlSub">What changed and when over the last 7 days: updates, container updates and crashes, reboots, SSH logins, CrowdSec bans (in 6-hour blocks), backups and push alerts.</p>
+      <div class="legend" id="tlCats"></div>
+      <div id="tl"><div class="empty">Waiting for the timeline…</div></div>
+    </div>
+    <div data-card="dockerdisk" class="card c6 live">
+      <h2>Docker disk <span class="src">host · 10 min</span></h2>
+      <p class="sub">Space used by images, build cache, volumes, container layers and logs. Display only: clean up by hand.</p>
+      <div id="dockerdisk"><div class="empty">Waiting for host status…</div></div>
     </div>
     <div data-card="backup" class="card c4 live">
       <h2>Backups <span class="src">restic · nightly</span></h2>
@@ -779,10 +805,24 @@ function renderMonitors() {
 
 // ---------- Services table ----------
 let sortK = 'mem', sortDir = -1, selected = null;
+// Container health from the host collector (docker inspect, every minute); Beszel adds CPU/memory/net.
+const dockerCtrs = () => { const c = HS()?.containers; return c?.ok ? Object.fromEntries(c.containers.map(x => [x.name, x])) : null; };
+function ctrProblem(c) {   // mirrors container_problem() in vpsdash-hoststatus
+  if (!c) return null;
+  if (c.restarting || c.restarts1h >= 3) return `restarting repeatedly (${c.restarts1h} restarts in the last hour)`;
+  if (c.state === 'dead') return 'dead';
+  if (!c.running && c.policy !== 'no' && (c.oomKilled || ![0, 137, 143].includes(c.exitCode))) return c.oomKilled ? 'stopped: out of memory' : `stopped with exit code ${c.exitCode}`;
+  if (c.health === 'unhealthy') return `unhealthy (${c.healthFailing} failed checks)`;
+  return null;
+}
 function svcRows() {
-  const seen = ctrByName(), ok = LIVE?.beszel?.ok && host;
-  return SERVICES.map(s => { const c = seen[s.ctr];
-    return {...s, live: c, cpu: num(c?.c), mem: num(c?.m), net: netOf(c), status: !ok ? 'unknown' : c ? 'running' : 'not reported'}; });
+  const seen = ctrByName(), ok = LIVE?.beszel?.ok && host, dk = dockerCtrs();
+  const listed = SERVICES.map(s => s.ctr);
+  const extra = dk ? Object.values(dk).filter(c => !listed.includes(c.name)).map(c => ({name: c.name, ctr: c.name, image: c.image || '', expose: '?', ports: '—', url: null, dir: c.project ? 'compose project ' + c.project : '—'})) : [];
+  return [...SERVICES, ...extra].map(s => { const c = seen[s.ctr], d = dk?.[s.ctr];
+    let status = d ? (d.restarting ? 'restarting' : d.running ? (d.health === 'unhealthy' ? 'unhealthy' : 'running') : d.state) : !ok ? 'unknown' : c ? 'running' : 'not reported';
+    if (dk && !d) status = 'missing';
+    return {...s, live: c, docker: d, problem: ctrProblem(d) || (dk && !d ? 'container not found' : null), cpu: num(c?.c), mem: num(c?.m), net: netOf(c), status}; });
 }
 function renderServices() {
   const q = $('#search').value.toLowerCase();
@@ -798,9 +838,14 @@ function renderServices() {
       a.onclick = e => e.stopPropagation(); nm.append(' ', a); }
     const im = document.createElement('div'); im.className = 'mono muted'; im.textContent = s.image;
     td([nm, im]);
-    const st = document.createElement('span'); st.className = 'status ' + ({running: 'good', 'not reported': 'warn'}[s.status] || 'off'); st.textContent = s.status; td([st]);
+    const st = document.createElement('span'); st.className = 'status ' + (s.problem ? 'bad' : {running: 'good', 'not reported': 'warn'}[s.status] || 'off');
+    st.textContent = s.status + (s.docker?.health === 'healthy' ? ' · healthy' : s.docker?.health === 'starting' ? ' · starting' : '');
+    if (s.problem) st.title = s.problem;
+    const d = s.docker, sub = d ? h('div', {class: 'muted', style: 'font-size:12px', text: [d.running && d.startedAt ? 'up ' + dur(Date.now() / 1000 - d.startedAt) : !d.running && d.finishedAt ? 'stopped ' + ago(d.finishedAt) : null,
+      d.restarts24h ? `${d.restarts24h} restart${d.restarts24h > 1 ? 's' : ''} / 24 h` : null].filter(Boolean).join(' · ')}) : null;
+    td(sub ? [st, sub] : [st]);
     const tg = document.createElement('span'); tg.className = 'tag' + (s.expose === 'public' ? ' public' : '');
-    tg.textContent = {public: 'public 80/443', tailnet: 'tailnet', host: 'host net', none: 'internal'}[s.expose]; td([tg]);
+    tg.textContent = {public: 'public 80/443', tailnet: 'tailnet', host: 'host net', none: 'internal'}[s.expose] || 'not in list'; td([tg]);
     td(s.cpu == null ? '—' : nf(s.cpu, 2) + '%', true); td(s.mem == null ? '—' : nf(s.mem, 0) + ' MB', true); td(rate(s.net), true);
     const toggle = () => { selected = selected === s.name ? null : s.name; renderServices(); renderDetail(); };
     tr.onclick = toggle; tr.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
@@ -817,6 +862,14 @@ function renderDetail() {
   add('Container', s.ctr, true); add('Image', s.image, true); add('Ports', s.ports, true); add('Stack', s.dir, true);
   if (s.live) add('Live', `CPU ${nf(s.cpu ?? 0, 2)}% · mem ${nf(s.mem ?? 0, 0)} MB · net ${rate(s.net)}`);
   if (host?.containersAt) add('Sampled', pdate(host.containersAt).toLocaleString('en-US'));
+  const dk = s.docker;
+  if (s.problem) add('Problem', s.problem);
+  if (dk) {
+    add('State', dk.state + (dk.running && dk.startedAt ? ' since ' + new Date(dk.startedAt * 1000).toLocaleString('en-US') : ''));
+    add('Health', !dk.health ? 'no healthcheck defined' : dk.health + (dk.healthFailing ? ` · ${dk.healthFailing} failed in a row` : '') + (dk.healthOutput ? ` · last output: ${dk.healthOutput}` : ''));
+    add('Restarts', `${dk.restarts1h} in 1 h · ${dk.restarts24h} in 24 h · ${dk.restartCount} since created · policy ${dk.policy}`);
+    if (dk.finishedAt) add('Last exit', `${new Date(dk.finishedAt * 1000).toLocaleString('en-US')} · code ${dk.exitCode}${dk.oomKilled ? ' · OOM killed' : ''}${dk.error ? ' · ' + dk.error : ''}`);
+  }
   if (s.url) { const a = document.createElement('a'); a.href = s.url; a.textContent = s.url; a.target = '_blank'; a.rel = 'noopener'; add('Open', a); }
   if (s.repo) { const a = document.createElement('a'); a.href = s.repo; a.textContent = s.repo.replace(/^https:\/\//, ''); a.target = '_blank'; a.rel = 'noopener'; add('Source', a); }
   add('Auto-update', s.image.endsWith(':latest') || !s.image.includes(':') ? 'Yes, Dockwatch tracks :latest' : 'Pinned tag');
@@ -898,6 +951,14 @@ function renderBackup() {
   const s = b.lastSnapshot;
   if (s) { row('Snapshot', s.id, null); row('Added', bytes(s.dataAdded) + ` (${nf((s.filesNew || 0) + (s.filesChanged || 0))} files new or changed)`);
     row('Total size', `${bytes(s.totalBytes)} · ${nf(s.totalFiles || 0)} files`); }
+  const rt = b.restoreTest;   // monthly restore drill (vpsdash-restore-test.timer, 1st of the month)
+  if (rt) { const age = Date.now() / 1000 - rt.lastRun, stale = age > 40 * 86400;
+    row('Restore test', `${when(rt.lastRun)} · ${rt.result === 'ok' ? (stale ? 'passed, but over 40 days ago' : 'passed') : 'FAILED'}`, rt.result !== 'ok' ? 'bad' : stale ? 'warn' : 'good');
+    const d = h('details', null, h('summary', {text: rt.result === 'ok' ? `Snapshot ${rt.snapshot} · ${nf(rt.files || 0)} files restored and verified in ${rt.durationSec} s` : rt.message}));
+    (rt.checks || []).forEach(c => d.append(h('div', {class: 'row'}, h('span', {class: 'muted', text: c.name}), h('span', {class: 'status ' + (c.ok ? 'good' : 'bad'), style: 'white-space:normal;text-align:right', text: c.detail}))));
+    d.append(h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: 'Run now: systemctl start vpsdash-restore-test'}));
+    box.appendChild(d); }
+  else row('Restore test', 'never run (vpsdash-restore-test.timer)', 'warn');
 }
 function renderPeers() {
   const ts = LIVE?.tailscale, tb = $('#peers tbody'); tb.replaceChildren();
@@ -1333,6 +1394,7 @@ function renderMaint() {
   krow(box, 'Reboot', m.rebootRequired ? 'Required: ' + (m.rebootPkgs.join(', ') || 'see /run/reboot-required') : 'Not needed', m.rebootRequired ? 'warn' : 'good');
   const kOk = !m.kernelNewest || m.kernelNewest === m.kernelRunning;
   krow(box, 'Kernel', kOk ? m.kernelRunning : `${m.kernelRunning} (newer ${m.kernelNewest} installed)`, kOk ? null : 'warn');
+  renderReboot(box, m.rebootRequired || !kOk);
   const up = m.upgradable || [];
   box.append(h('div', {class: 'sect', text: `Pending updates · ${up.length}`}));
   if (!up.length) krow(box, 'apt', 'Everything is up to date', 'good');
@@ -1346,11 +1408,153 @@ function renderMaint() {
     t.append(tb); box.append(h('details', null, h('summary', {text: `All ${up.length} packages`}), h('div', {class: 'scroll'}, t))); }
   renderUpdate(box, up);
   krow(box, 'Package lists', m.listsUpdated ? 'refreshed ' + ago(m.listsUpdated) : 'unknown', m.listsUpdated && Date.now() - Date.parse(m.listsUpdated) > 3 * 86400e3 ? 'warn' : null);
+  renderRepoSync(box);
   const u = m.unattended || {};
   box.append(h('div', {class: 'sect', text: 'unattended-upgrades'}));
   const bad = (u.lastResult || '').startsWith('error');
   krow(box, 'Last run', u.lastRun ? `${whenShort(u.lastRun)} · ${u.lastResult || '?'}` : 'never', bad ? 'bad' : null);
   krow(box, 'Last install', u.lastInstall ? `${whenShort(u.lastInstall)} · ${u.lastInstallPkgs.join(', ')}` : 'none in the log');
+}
+
+// ---------- Activity timeline (api/timeline, rebuilt by the host collector every 2 min) ----------
+const TL_CATS = [['update', 'Updates'], ['container', 'Containers'], ['system', 'Reboots'], ['login', 'Logins'], ['security', 'CrowdSec'], ['backup', 'Backups'], ['alert', 'Push alerts']];
+let TL = null, tlOff = new Set(JSON.parse(localStorage.getItem('tlOff') || '[]')), tlProblems = false;
+async function tlLoad() {
+  try { const r = await fetch('api/timeline', {cache: 'no-store'}); if (r.ok) { TL = await r.json(); renderTimeline(); } } catch (_) {}
+}
+function renderTimeline() {
+  const box = $('#tl'), cats = $('#tlCats'); if (!box) return;
+  if (!TL) return;
+  if (!TL.ok) { box.replaceChildren(h('div', {class: 'empty', text: TL.error || 'Timeline unavailable'})); return; }
+  const ev = TL.events || [], count = c => ev.filter(e => e.cat === c).length;
+  cats.replaceChildren(...TL_CATS.filter(([c]) => count(c)).map(([c, label]) => { const b = h('button', {'aria-pressed': String(!tlOff.has(c)), text: `${label} ${count(c)}`});
+      b.onclick = () => { tlOff.has(c) ? tlOff.delete(c) : tlOff.add(c); try { localStorage.setItem('tlOff', JSON.stringify([...tlOff])); } catch (_) {} renderTimeline(); }; return b; }),
+    (() => { const b = h('button', {'aria-pressed': String(tlProblems), text: 'Problems only'}); b.onclick = () => { tlProblems = !tlProblems; renderTimeline(); }; return b; })());
+  const shown = ev.filter(e => !tlOff.has(e.cat) && (!tlProblems || e.sev === 'bad' || e.sev === 'warn'));
+  const list = h('div', {class: 'tl'}); let day = null;
+  const label = Object.fromEntries(TL_CATS);
+  shown.forEach(e => { const d = new Date(e.t * 1000), k = d.toDateString();
+    if (k !== day) { day = k; const today = new Date().toDateString() === k, yest = new Date(Date.now() - 864e5).toDateString() === k;
+      list.append(h('div', {class: 'tl-day', text: today ? 'Today' : yest ? 'Yesterday' : d.toLocaleDateString('en-US', {weekday: 'long', month: 'short', day: 'numeric'})})); }
+    list.append(h('div', {class: 'tl-ev'}, h('span', {class: 'tm', text: fmtTime(d)}), h('span', {class: 'dot ' + (e.sev || '')}),
+      h('span', {class: 'ttl'}, h('b', {text: e.title}), h('span', {class: 'cat', text: (label[e.cat] || e.cat) + (e.source ? ' · ' + e.source : '')})),
+      e.detail || e.error ? h('span', {class: 'det', text: [e.error, e.detail].filter(Boolean).join(' · ')}) : null)); });
+  if (!shown.length) list.append(h('div', {class: 'empty', text: ev.length ? 'Nothing matches the filters' : 'No events in the last 7 days'}));
+  const keep = box.querySelector('.tl')?.scrollTop || 0;   // keep the scroll position across refreshes
+  box.replaceChildren(list); list.scrollTop = keep;
+  const bad = ev.filter(e => e.sev === 'bad').length;
+  setText('#tlSub', `Last ${TL.days} days: ${ev.length} events${bad ? `, ${bad} problem${bad > 1 ? 's' : ''}` : ''}. Updated ${ago(TL.generatedAt)}.` + (TL.errors ? ` Some sources failed: ${TL.errors.join(', ')}.` : ''));
+}
+tlLoad(); setInterval(() => { if (CARDS.timeline?.offsetParent && !document.hidden) tlLoad(); }, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && CARDS.timeline?.offsetParent) tlLoad(); });
+
+// ---------- Docker disk (host collector, every 10 min; display only) ----------
+const gb = b => b >= 1e9 ? nf(b / 1e9, 2) + ' GB' : b >= 1e6 ? nf(b / 1e6, 0) + ' MB' : nf(b / 1e3, 0) + ' kB';
+function renderDockerDisk() {
+  const box = hostBox('#dockerdisk'); if (!box) return; const d = HS().dockerDisk || {};
+  if (!d.ok) { emptyBox(box, d.error || 'Docker disk use not collected yet'); return; }
+  const im = d.images, bc = d.buildCache, used = im.size - im.reclaimable;
+  const parts = [['Images in use', used, '--s1'], ['Unused images', im.reclaimable, '--warning'], ['Build cache', bc.size, '--s2'],
+    ['Volumes', d.volumes.size, '--s3'], ['Container layers', d.containers.size, '--axis'], ['Logs', d.logs.size, '--serious']];
+  const total = parts.reduce((a, p) => a + p[1], 0), fsUsed = d.fs.total - d.fs.free;
+  krow(box, 'Docker total', `${gb(total)} · ${nf(total / d.fs.total * 100, 0)}% of the disk (${gb(d.fs.free)} free of ${gb(d.fs.total)})`, fsUsed / d.fs.total > 0.85 ? 'bad' : null);
+  const bar = h('div', {class: 'ddbar', title: 'Share of Docker\'s total'});
+  parts.forEach(([l, v, c]) => { if (v > 0) bar.append(h('span', {style: `width:${Math.max(0.6, v / total * 100)}%;background:var(${c})`, title: `${l}: ${gb(v)}`})); });
+  box.append(bar, h('div', {class: 'ddleg'}, ...parts.filter(p => p[1] > 0).map(([l, v, c]) => h('span', null, h('i', {style: `background:var(${c})`}), `${l} ${gb(v)}`))));
+  const reclaim = im.reclaimable + bc.reclaimable;
+  box.append(h('div', {class: 'sect', text: 'Reclaimable'}));
+  krow(box, 'Unused images', im.unused ? `${im.unused} · ${gb(im.reclaimable)}${im.dangling ? ` (${im.dangling} untagged, mostly old versions replaced by updates)` : ''}` : 'none', im.reclaimable > 5e9 ? 'warn' : null);
+  krow(box, 'Build cache', bc.size ? `${gb(bc.reclaimable)} of ${gb(bc.size)}` : 'empty');
+  if (d.volumes.count) krow(box, 'Volumes', `${d.volumes.count} · ${gb(d.volumes.size)}${d.volumes.unused ? ` · ${d.volumes.unused} not used by any container` : ''}`);
+  if (reclaim > 1e8) box.append(h('div', {class: 'muted', style: 'font-size:12px;margin:6px 0'}, 'To free it, run on the VPS: ',
+    ...(im.reclaimable ? [h('code', {class: 'cmd', text: 'docker image prune -a'})] : []), im.reclaimable && bc.reclaimable ? ' and ' : '',
+    ...(bc.reclaimable ? [h('code', {class: 'cmd', text: 'docker builder prune'})] : []), '. Both ask before deleting.'));
+  box.append(h('div', {class: 'sect', text: 'Container logs'}));
+  const lg = d.logs;
+  krow(box, 'Total', `${gb(lg.size)}${lg.list[0]?.size ? ` · largest ${lg.list[0].name} ${gb(lg.list[0].size)}` : ''}`, lg.size > 1e9 ? 'warn' : null);
+  if (lg.unlimited.length) krow(box, 'Size limit', `none on ${lg.unlimited.length} container${lg.unlimited.length > 1 ? 's' : ''}: logs can grow without bound`, 'warn');
+  const t = h('table'); t.append(h('thead', null, h('tr', null, h('th', {text: 'Image'}), h('th', {text: 'Size'}), h('th', {text: 'Used by'}), h('th', {text: 'Created'}))));
+  const tb = h('tbody'); im.list.forEach(i => tb.append(h('tr', null, h('td', {class: 'mono', text: i.name + (i.dangling ? ' ' + i.id : '')}),
+    h('td', {'data-num': '', text: i.unique < 1e6 && i.shared ? 'shared' : gb(i.unique), title: `total ${gb(i.size)}, shared with other images ${gb(i.shared)}`}), h('td', {class: i.containers ? '' : 'muted', text: i.containers ? i.containers + ' container' + (i.containers > 1 ? 's' : '') : 'unused'}), h('td', {class: 'muted', text: i.created.slice(0, 10)}))));
+  t.append(tb); box.append(h('details', null, h('summary', {text: `All ${im.count} images (size = space only this image uses)`}), h('div', {class: 'scroll'}, t)));
+}
+
+// Dashboard code vs the public repo (host collector: local hashes every 10 min, GitHub every 6 h)
+function renderRepoSync(box) {
+  const r = HS().repoSync; if (!r) return;
+  box.append(h('div', {class: 'sect', text: 'Dashboard code'}));
+  if (!r.ok) { krow(box, 'Repo sync', r.error, 'warn'); return; }
+  const gh = r.github || {}, newer = gh.newer || [], url = 'https://github.com/' + r.repo;
+  const link = h('a', {href: url + '/commit/' + r.commit, target: '_blank', rel: 'noopener', text: r.commit});
+  const synced = h('span', null, 'synced with ', link, ` · ${whenShort(r.syncedAt)}`);
+  krow(box, 'Repo', synced);
+  if (gh.error && !gh.checkedAt) krow(box, 'GitHub', 'not checked yet: ' + gh.error, 'warn');
+  else if (newer.length || gh.found === false) {
+    krow(box, 'Newer in repo', gh.found === false ? `${newer.length}+ commits (sync commit not among the latest)` : `${newer.length} commit${newer.length > 1 ? 's' : ''} not on this server yet`, 'warn');
+    const d = h('details', null, h('summary', {text: 'Commits to bring in'}));
+    newer.forEach(c => d.append(h('div', {class: 'row'}, h('a', {class: 'mono', href: c.url, target: '_blank', rel: 'noopener', text: c.sha}), h('span', {style: 'text-align:right', text: `${c.message} · ${whenShort(c.date)}`}))));
+    box.append(d);
+  } else krow(box, 'Newer in repo', `nothing · checked ${ago(gh.checkedAt)}${gh.error ? ' (last check failed: ' + gh.error + ')' : ''}`, gh.error ? 'warn' : 'good');
+  const loc = r.localChanged || [], pend = r.pending || [];
+  if (loc.length || pend.length) {
+    krow(box, 'Not in repo yet', [pend.length ? `${pend.length} feature${pend.length > 1 ? 's' : ''}` : null, loc.length ? `${loc.length} file${loc.length > 1 ? 's' : ''} changed since the sync` : null].filter(Boolean).join(' · '));
+    const d = h('details', null, h('summary', {text: 'Local work to copy to the repo'}));
+    pend.forEach(p => d.append(h('div', {class: 'row'}, h('span', {text: p}), h('span', {class: 'muted', text: 'feature'}))));
+    loc.forEach(p => d.append(h('div', {class: 'row'}, h('span', {class: 'mono', text: p.replace(/^\/(opt\/stacks\/vps-dashboard|usr\/local\/sbin|etc\/systemd\/system)\//, '')}), h('span', {class: 'muted', text: 'changed'}))));
+    d.append(h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: 'After porting either way: vpsdash-dashboard-synced <commit>'}));
+    box.append(d);
+  } else krow(box, 'Not in repo yet', 'nothing', 'good');
+}
+
+// Check now: POST api/dockwatch -> the backend calls Dockwatch's own HTTP API (127.0.0.1:8097, token in .env)
+let dwPending = 0;
+function renderCheckNow(box, d) {
+  const r = HS().dockwatchRun || {}; if (!r.available || !d.running) return;
+  if (r.state === 'running') dwPending = 0;
+  const busy = r.state === 'running' || (dwPending && Date.now() - dwPending < 20e3);
+  const row = h('div', {class: 'upd'});
+  if (busy) row.append(h('button', {disabled: '', text: 'Checking…'}), h('span', {class: 'muted', text: r.startedAt ? `started ${ago(r.startedAt)} · stale images are pulled and their containers recreated` : 'starting'}));
+  else { const b = h('button', {text: 'Check now'});
+    b.onclick = async () => {
+      if (!confirm('Run a Dockwatch check now?\n\nIt pulls newer images for every watched container and recreates the ones that changed, the same as the daily run. Updated services restart for a few seconds; if the dashboard itself is updated, this page reconnects.')) return;
+      b.disabled = true;
+      try { const res = await fetch('api/dockwatch', {method: 'POST', headers: {'X-Dashboard-Action': 'dockwatch'}, cache: 'no-store'});
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok) { alert('Check not started: ' + (j.error || res.status)); b.disabled = false; return; }
+        dwPending = Date.now(); poll();
+      } catch (e) { alert('Check not started: ' + e); b.disabled = false; } };
+    row.append(b, h('span', {class: 'muted', text: 'updates anything stale now, without waiting for the schedule'})); }
+  box.append(row);
+  if (r.state === 'error') krow(box, 'Check now', `failed ${ago(r.finishedAt)}: ${r.message}`, 'warn');
+  else if (r.state === 'ok') krow(box, 'Check now', `finished ${ago(r.finishedAt)} (took ${r.finishedAt - r.startedAt < 90 ? Math.max(1, Math.round(r.finishedAt - r.startedAt)) + ' s' : dur(r.finishedAt - r.startedAt)})${r.requestedBy ? ' · by ' + r.requestedBy : ''}`);
+}
+
+// Reboot button: POST api/reboot -> request file -> root vpsdash-reboot.path (refuses during updates/backup, or < 5 min after boot)
+let rebootPending = 0;
+function renderReboot(box, needed) {
+  const r = HS().reboot || {}, u = HS().upgrade || {}; if (!r.available) return;
+  const fresh = r.requestedAt && Date.now() / 1000 - r.requestedAt < 600;
+  const done = fresh && r.state === 'rebooting' && r.bootedAt > r.requestedAt;
+  const busy = r.queued || (fresh && r.state === 'rebooting' && !done) || (rebootPending && Date.now() - rebootPending < 30e3);
+  if (r.queued || r.state === 'rebooting') rebootPending = 0;
+  const row = h('div', {class: 'upd'});
+  if (busy) row.append(h('button', {disabled: '', text: 'Rebooting…'}), h('span', {class: 'muted', text: 'the page reconnects by itself in about a minute'}));
+  else if (needed) {
+    const updating = u.queued || u.state === 'running';
+    const b = h('button', {text: 'Reboot now'}); if (updating) { b.disabled = true; b.title = 'Wait for the update to finish'; }
+    b.onclick = async () => {
+      if (!confirm(`Reboot ${SITE_NAME} now?\n\nEverything goes offline for about a minute: the proxied sites, SSH and this dashboard. With push alerts set up, your phone gets a message before and after.`)) return;
+      b.disabled = true;
+      try { const res = await fetch('api/reboot', {method: 'POST', headers: {'X-Dashboard-Action': 'reboot'}, cache: 'no-store'});
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) { alert('Reboot not started: ' + (d.error || res.status)); b.disabled = false; return; }
+        rebootPending = Date.now(); poll();
+      } catch (e) { alert('Reboot not started: ' + e); b.disabled = false; } };
+    row.append(b, h('span', {class: 'muted', text: updating ? 'after the update finishes' : 'offline for about a minute'}));
+  }
+  if (row.childNodes.length) box.append(row);
+  if (r.state === 'refused' && fresh) krow(box, 'Reboot request', r.message, 'warn');
+  else if (r.state === 'rebooting' && r.requestedAt && done) krow(box, 'Last reboot', `${whenShort(r.requestedAt * 1000)} · booted again ${Math.max(1, Math.round(r.bootedAt - r.requestedAt))} s later${r.requestedBy ? ' · by ' + r.requestedBy : ''}`);
 }
 
 // Update button: POST api/update makes the backend drop a request file that the root unit
@@ -1530,8 +1734,9 @@ function renderDockwatch() {
   if (!d.ok) { emptyBox(box, d.error || 'Dockwatch status unavailable'); return; }
   const last = (d.sessions || []).slice(-1)[0];
   krow(box, 'Container', d.running ? 'running · started ' + ago(d.startedAt) : 'NOT running', d.running ? 'good' : 'bad');
-  krow(box, 'Last check', last ? `${whenShort(last.t)} · scanned ${last.scanned}, updated ${last.updated}, failed ${last.failed}` : 'none yet since the logs start', last && last.failed ? 'bad' : null);
+  krow(box, 'Last check', last ? `${whenShort(last.t)} · scanned ${last.scanned}, updated ${last.updated}, failed ${last.failed}${last.manual ? ' · Check now' : ''}` : 'none yet since the logs start', last && last.failed ? 'bad' : null);
   krow(box, 'Next check', d.nextRun ? `${whenShort(d.nextRun)} (every ${nf(d.interval / 3600)} h)` : 'unknown');
+  renderCheckNow(box, d);
   const ups = (d.updates || []).slice().reverse();
   box.append(h('div', {class: 'sect', text: `Images replaced · last 90 days (${ups.length}${ups.length >= 20 ? '+' : ''})`}));
   if (!ups.length) krow(box, '—', 'no updates');
@@ -1613,12 +1818,12 @@ const tabIcon = t => { const svg = document.createElementNS(NS, 'svg'); svg.setA
 const DEFAULT_LAYOUT = {
   kpi: ['t-cpu', 't-mem', 't-disk', 't-mon', 't-req', 't-ban'],
   tabs: {
-    status: ['monitors', 'nowplaying', 'backup', 'bandwidth'],
+    status: ['monitors', 'nowplaying', 'backup', 'bandwidth', 'timeline'],
     security: ['geomap', 'prot', 'ssh', 'banlist', 'exposure', 'netaudit', 'pqcheck', 'banscen'],
     traffic: ['requests', 'scanner', 'errors', 'topology', 'tailnet', 'peers'],
-    system: ['cpu', 'mem', 'disk', 'services', 'memctr', 'maint', 'dockwatch'],
+    system: ['cpu', 'mem', 'disk', 'services', 'memctr', 'maint', 'dockwatch', 'dockerdisk'],
   }};
-const SPAN = {geomap: 12, exposure: 6, netaudit: 6, pqcheck: 6, monitors: 4, nowplaying: 4, backup: 4, bandwidth: 12, prot: 4, ssh: 4, banlist: 4, banscen: 12,
+const SPAN = {dockerdisk: 6, timeline: 12, geomap: 12, exposure: 6, netaudit: 6, pqcheck: 6, monitors: 4, nowplaying: 4, backup: 4, bandwidth: 12, prot: 4, ssh: 4, banlist: 4, banscen: 12,
   requests: 8, scanner: 4, errors: 7, topology: 5, tailnet: 12, peers: 12, cpu: 4, mem: 4, disk: 4, services: 8, memctr: 4, maint: 6, dockwatch: 6};
 const CARDS = {}; document.querySelectorAll('#root .card[data-card]').forEach(c => { CARDS[c.dataset.card] = c; });
 const isKpi = id => id.startsWith('t-');
@@ -1718,7 +1923,7 @@ function updateBadges() {
 
 // ---------- Polling ----------
 function renderLive() { renderTiles(); renderHistory(); renderMem(); renderMonitors(); renderServices(); renderDetail(); renderTraffic(); renderCrowdsec(); renderPeers(); renderTailnet(); renderBackup();
-  renderMaint(); renderProt(); renderExposure(); renderPqcheck(); renderNetaudit(); renderSsh(); renderGeo(); renderErrors(); renderDockwatch(); renderBandwidth(); renderNowPlaying();
+  renderMaint(); renderProt(); renderExposure(); renderPqcheck(); renderNetaudit(); renderSsh(); renderGeo(); renderErrors(); renderDockwatch(); renderDockerDisk(); renderBandwidth(); renderNowPlaying();
   if (typeof updateBadges === 'function') updateBadges(); }
 const renderAll = renderLive;
 function setSrc(sel, part, label) {
@@ -1741,6 +1946,10 @@ function hostAlerts() {
   (s.logins || []).filter(l => (l.src === 'public' || l.src === 'unknown') && Date.now() - Date.parse(l.t) < 86400e3)
     .forEach(l => out.push(`SSH login as ${l.user} from public IP ${l.ip} at ${whenShort(l.t)}`));
   if (d.ok && !d.running) out.push('Dockwatch is not running');
+  const dd = hs.dockerDisk || {};
+  if (dd.ok && dd.fs && (dd.fs.total - dd.fs.free) / dd.fs.total > 0.85) out.push(`Disk is ${Math.round((dd.fs.total - dd.fs.free) / dd.fs.total * 100)}% full (${gb(dd.fs.free)} free)`);
+  const ck = hs.containers || {};
+  if (ck.ok) ck.containers.forEach(c => { const p = ctrProblem(c); if (p) out.push(`Container ${c.name} is ${p}`); });
   const x = hs.exposure || {};
   if (x.ok) { (x.unexpected || []).forEach(r => out.push(`Unexpected public port ${portName(r)} (${r.via === 'docker' ? 'Docker: ' + r.container : r.process})`));
     if (!x.clean && !(x.unexpected || []).length) out.push('Public exposure check: hostfw rules differ from the expected 22/80/443/UDP 41641'); }
@@ -1759,6 +1968,8 @@ function hostAlerts() {
 function renderBanner() {
   const msgs = [fetchError, ...[LIVE?.beszel, LIVE?.kuma, LIVE?.traffic, LIVE?.crowdsec, LIVE?.tailscale].filter(p => p && !p.ok).map(p => p.error),
     ...hostAlerts(),
+    ...(LIVE?.backup?.restoreTest && (LIVE.backup.restoreTest.result !== 'ok' || Date.now() / 1000 - LIVE.backup.restoreTest.lastRun > 40 * 86400)
+      ? [LIVE.backup.restoreTest.result !== 'ok' ? 'Restore test failed: ' + LIVE.backup.restoreTest.message : 'Restore test last ran over 40 days ago'] : []),
     ...(LIVE?.backup?.ok && !LIVE.backup.healthy ? ['Backup: ' + (LIVE.backup.lastResult === 'error' ? LIVE.backup.message : `last successful backup ${LIVE.backup.lastSuccess ? LIVE.backup.ageHours + ' hours ago' : 'never'}`)] : [])].filter(Boolean);
   const b = $('#banner'); b.replaceChildren(); b.classList.toggle('show', msgs.length > 0);
   msgs.forEach(t => { const d = document.createElement('span'); d.className = 'status warn'; d.textContent = t; b.appendChild(d); });

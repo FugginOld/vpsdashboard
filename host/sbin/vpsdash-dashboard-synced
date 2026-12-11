@@ -1,0 +1,48 @@
+#!/usr/bin/python3 -I
+"""Record that the live VPS Dashboard is in step with a commit of the public repo.
+
+  vpsdash-dashboard-synced <commit> [--repo owner/name] [--pending "feature" ...]
+
+Writes /etc/vpsdash/sync.json: the repo commit, and a SHA-256 of every live file the
+repo mirrors (dashboard app + host scripts + units). vpsdash-hoststatus compares against it every
+6 h: GitHub commits newer than <commit> = updates to bring in; live files whose hash changed =
+local work to port to the repo. --pending lists features already known to be missing from the repo.
+install.sh runs it with the checkout's commit. Run it again after bringing in changes either way.
+"""
+import datetime as dt, glob, hashlib, json, os, sys
+
+OUT = "/etc/vpsdash/sync.json"
+REPO = "FugginOld/vpsdashboard"
+STACK = os.environ.get("STACK_DIR", "/opt/stacks/vps-dashboard")
+FILES = [f"{STACK}/compose.yaml", f"{STACK}/app/server.py", *sorted(glob.glob(f"{STACK}/app/static/*")),
+         *sorted(p for p in glob.glob("/usr/local/sbin/vpsdash-*") if not p.endswith("-fetch")),
+         *sorted(glob.glob("/etc/systemd/system/vpsdash-*")), "/etc/systemd/system/tsacct.service", "/etc/nftables-tsacct.nft"]
+
+
+def sha(p):
+    with open(p, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0].startswith("-"):
+        sys.exit(__doc__)
+    commit, pending, repo = args[0], [], REPO
+    if "--repo" in args:
+        repo = args[args.index("--repo") + 1]
+    if "--pending" in args:
+        pending = args[args.index("--pending") + 1:]
+    doc = {"repo": repo, "branch": "main", "commit": commit, "syncedAt": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+           "files": {p: sha(p) for p in FILES if os.path.isfile(p)}, "pending": pending}
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    tmp = OUT + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(doc, f, indent=1)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, OUT)
+    print(f"recorded {commit} with {len(doc['files'])} files" + (f", {len(pending)} pending features" if pending else ""))
+
+
+if __name__ == "__main__":
+    main()

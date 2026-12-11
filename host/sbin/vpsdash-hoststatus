@@ -17,8 +17,11 @@ OUT = os.path.join(OUT_DIR, "status.json")
 HOME_IP = ENV("HOME_IP", "")   # your home public IP, labelled "home" (optional)
 TAILNET = [ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48")]
 UNITS = ["hostfw.service", "crowdsec.service", "crowdsec-firewall-bouncer.service", "tailscaled.service",
-         "docker.service", "ssh.service", "vpsdash-backup.timer", "apt-daily-upgrade.timer"]
+         "docker.service", "ssh.service", "vpsdash-backup.timer", "apt-daily-upgrade.timer",
+         "vpsdash-alerts.timer", "vpsdash-upgrade.path", "vpsdash-reboot.path", "vpsdash-restore-test.timer"]
 UNITS = ENV("UNITS", " ".join(UNITS)).split()
+# optional parts (install.sh flags): only watch the vpsdash units that are installed
+UNITS = [u for u in UNITS if not u.startswith("vpsdash-") or os.path.exists("/etc/systemd/system/" + u)]
 NFT_TABLES = [("inet", "hostfw"), ("ip", "crowdsec"), ("ip6", "crowdsec6")]
 NOTABLE = [("docker", re.compile(r"^(docker-|containerd)")), ("crowdsec", re.compile(r"^crowdsec")),
            ("tailscale", re.compile(r"^tailscale$")), ("kernel", re.compile(r"^linux-(image|headers)"))]
@@ -353,7 +356,7 @@ def collect_ssh(old):
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
-def collect_dockwatch():
+def collect_dockwatch(old=None):
     out = {"ok": False}
     code, txt = run(["docker", "inspect", "dockwatch"])
     if code != 0:
@@ -364,16 +367,20 @@ def collect_dockwatch():
     interval = int(args[args.index("--interval") + 1]) if "--interval" in args and args.index("--interval") + 1 < len(args) else 86400
     out.update(running=info.get("State", {}).get("Running"), startedAt=info.get("State", {}).get("StartedAt"), interval=interval)
     p = subprocess.run(["docker", "logs", "-t", "--since", "2160h", "dockwatch"], capture_output=True, text=True, timeout=60)
-    sessions, updates, first_run = [], [], None
+    sessions, updates, first_run, manual = [], [], None, False
     for l in (p.stdout + p.stderr).splitlines():
         l = _ANSI.sub("", l).replace("dockwatch> ", "")
         m = re.match(r"^(\S+)\s+(?:INFO|WARN|ERRO|FATA)\S*\s+(.*)$", l)
         if not m:
             continue
         t, msg = m.group(1), re.sub(r"^\[\d+\]\s*", "", m.group(2)).strip()
-        if msg.startswith("Session done"):
+        if msg.startswith("Updates triggered by HTTP API"):
+            manual = True
+        elif msg.startswith("Session done"):
             kv = dict(re.findall(r"(\w+)=(\d+)", msg))
-            sessions.append({"t": t, "scanned": int(kv.get("Scanned", 0)), "updated": int(kv.get("Updated", 0)), "failed": int(kv.get("Failed", 0))})
+            sessions.append({"t": t, "scanned": int(kv.get("Scanned", 0)), "updated": int(kv.get("Updated", 0)), "failed": int(kv.get("Failed", 0)),
+                             **({"manual": True} if manual else {})})
+            manual = False
         elif msg.startswith("Found new"):
             m2 = re.match(r"Found new (\S+) image \((\S+)\)", msg)
             updates.append({"t": t, "image": m2.group(1) if m2 else msg, "id": m2.group(2) if m2 else None})
@@ -381,8 +388,12 @@ def collect_dockwatch():
             updates.append({"t": t, "image": None, "error": msg[:200]})
         elif msg.startswith("Scheduling first run:"):
             first_run = msg.split(":", 1)[1].strip()
-    out["sessions"] = sessions[-30:]
-    out["updates"] = updates[-20:]
+    # A recreated container (self-update, compose change) starts with an empty log: keep what we saw before.
+    def merge(prev, new, n):
+        seen = {(x.get("t"), x.get("image")) for x in new}
+        return sorted([x for x in prev or [] if (x.get("t"), x.get("image")) not in seen] + new, key=lambda x: x.get("t") or "")[-n:]
+    out["sessions"] = merge((old or {}).get("sessions"), sessions, 30)
+    out["updates"] = merge((old or {}).get("updates"), updates, 20)
     if first_run:
         try:
             nxt = dt.datetime.strptime(first_run.replace(" UTC", ""), "%Y-%m-%d %H:%M:%S %z").timestamp()
@@ -790,9 +801,393 @@ def collect_pqcheck(key):
 
 def safe(fn):
     try:
-        return {"ok": True, **fn()} if fn is not collect_dockwatch else fn()
+        return {"ok": True, **fn()}
     except Exception as e:
         return {"ok": False, "error": f"{fn.__name__} failed: {type(e).__name__}: {str(e)[:120]}"}
+
+
+# ---------------- Container health (every minute): state, Docker healthcheck, restarts, last exit ----------------
+def _ts(s):
+    if not s or s.startswith("0001-"):
+        return None
+    try:
+        return dt.datetime.fromisoformat(s[:26].rstrip("Z") + "+00:00").timestamp()
+    except ValueError:
+        return None
+
+
+def collect_containers(old, old_log):
+    """Returns (section, restart_log). restart_log = {name: [[t, n], ...]} for Docker auto-restarts in the last 7 days,
+    found from RestartCount growing while the container ID stays the same (a recreate resets the count)."""
+    now = time.time()
+    code, ids = run(["docker", "ps", "-aq"])
+    if code != 0:
+        raise RuntimeError("docker ps failed")
+    ids = ids.split()
+    code, txt = run(["docker", "inspect", *ids]) if ids else (0, "[]")
+    if code != 0:
+        raise RuntimeError("docker inspect failed")
+    prev = {c["name"]: c for c in (old.get("containers") or [])}
+    log = {k: [e for e in v if now - e[0] < 7 * 86400] for k, v in (old_log or {}).items()}
+    out = []
+    for c in json.loads(txt):
+        name = c["Name"].lstrip("/")
+        s, hc, cfg = c.get("State") or {}, (c.get("State") or {}).get("Health"), c.get("HostConfig") or {}
+        rc, cid = c.get("RestartCount", 0), c["Id"][:12]
+        p = prev.get(name)
+        if p and p.get("id") == cid and rc > p.get("restartCount", 0):
+            log.setdefault(name, []).append([now, rc - p["restartCount"]])
+        rl = log.get(name, [])
+        last = (hc or {}).get("Log") or []
+        out.append({
+            "name": name, "id": cid, "image": (c.get("Config") or {}).get("Image"),
+            "project": ((c.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.project"),
+            "state": s.get("Status"), "running": bool(s.get("Running")), "restarting": bool(s.get("Restarting")),
+            "startedAt": _ts(s.get("StartedAt")), "finishedAt": _ts(s.get("FinishedAt")),
+            "exitCode": s.get("ExitCode"), "oomKilled": bool(s.get("OOMKilled")), "error": (s.get("Error") or "")[:200] or None,
+            "policy": (cfg.get("RestartPolicy") or {}).get("Name") or "no",
+            "restartCount": rc, "restarts1h": sum(n for t, n in rl if now - t < 3600), "restarts24h": sum(n for t, n in rl if now - t < 86400),
+            "health": (hc or {}).get("Status"), "healthFailing": (hc or {}).get("FailingStreak", 0),
+            "healthOutput": re.sub(r"\s+", " ", (last[-1].get("Output") or ""))[:160].strip() if last else None,
+            "healthExit": last[-1].get("ExitCode") if last else None,
+        })
+    log = {k: v for k, v in log.items() if v and any(c["name"] == k for c in out)}
+    out.sort(key=lambda c: c["name"])
+    problems = [c["name"] for c in out if container_problem(c)]
+    return {"ok": True, "containers": out, "problems": problems}, log
+
+
+def container_problem(c):
+    """Short reason when a container needs attention, else None. Mirrored in the page and in vpsdash-alerts."""
+    if c["restarting"] or c["restarts1h"] >= 3:
+        return f"restarting repeatedly ({c['restarts1h']} restarts in the last hour)"
+    if c["state"] == "dead":
+        return "dead"
+    if not c["running"] and c["policy"] != "no" and (c["oomKilled"] or c["exitCode"] not in (0, 137, 143)):
+        return "stopped: out of memory" if c["oomKilled"] else f"stopped with exit code {c['exitCode']}"
+    if c["health"] == "unhealthy":
+        return f"unhealthy ({c['healthFailing']} failed checks)"
+    return None
+
+
+# ---------------- Docker disk use (every 10 min): images, build cache, volumes, container layers, logs ----------------
+DD_EVERY = 600
+_UNITS = {"B": 1, "kB": 1e3, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12}
+
+
+def _bytes(s):
+    m = re.match(r"([\d.]+)\s*([kKMGT]?B)", s or "")
+    return int(float(m.group(1)) * _UNITS[m.group(2)]) if m else 0
+
+
+def collect_docker_disk():
+    code, txt = run(["docker", "system", "df", "-v", "--format", "{{json .}}"], timeout=120)
+    if code != 0:
+        raise RuntimeError("docker system df failed")
+    d = json.loads(txt)
+    images = []
+    for i in d.get("Images") or []:
+        repo, tag = i.get("Repository") or "<none>", i.get("Tag") or "<none>"
+        n = int(i.get("Containers") or 0)
+        images.append({"name": f"{repo}:{tag}" if repo != "<none>" else "<untagged>", "id": i["ID"].removeprefix("sha256:")[:12],
+                       "size": _bytes(i.get("Size")), "unique": _bytes(i.get("UniqueSize")), "shared": _bytes(i.get("SharedSize")),
+                       "containers": n, "created": (i.get("CreatedAt") or "")[:16], "dangling": repo == "<none>"})
+    images.sort(key=lambda x: -x["size"])
+    unused = [i for i in images if not i["containers"]]
+    vols = [{"name": v.get("Name"), "size": _bytes(v.get("Size")), "links": int(v.get("Links") or 0)} for v in d.get("Volumes") or []]
+    bc = d.get("BuildCache") or []
+    ctrs = [{"name": c.get("Names"), "size": _bytes(c.get("Size"))} for c in d.get("Containers") or []]
+    # container logs (json-file): size of each log file, and whether a size limit is configured
+    logs, unlimited = [], []
+    code, ids = run(["docker", "ps", "-aq"])
+    if code == 0 and ids.split():
+        code, ins = run(["docker", "inspect", *ids.split()])
+        for c in json.loads(ins) if code == 0 else []:
+            name, lc = c["Name"].lstrip("/"), (c.get("HostConfig") or {}).get("LogConfig") or {}
+            try:
+                size = sum(os.path.getsize(p) for p in glob.glob(c.get("LogPath", "") + "*")) if c.get("LogPath") else 0
+            except OSError:
+                size = 0
+            logs.append({"name": name, "size": size, "driver": lc.get("Type"), "maxSize": (lc.get("Config") or {}).get("max-size")})
+            if lc.get("Type") == "json-file" and not (lc.get("Config") or {}).get("max-size"):
+                unlimited.append(name)
+    logs.sort(key=lambda x: -x["size"])
+    fs = os.statvfs("/var/lib/docker")
+    return {"images": {"count": len(images), "size": sum(i["unique"] for i in images) + max([i["shared"] for i in images] or [0]),
+                       "unused": len(unused), "reclaimable": sum(i["unique"] for i in unused), "dangling": sum(1 for i in images if i["dangling"]),
+                       "list": images[:40]},
+            "buildCache": {"count": len(bc), "size": sum(_bytes(b.get("Size")) for b in bc),
+                           "reclaimable": sum(_bytes(b.get("Size")) for b in bc if str(b.get("InUse")).lower() != "true")},
+            "volumes": {"count": len(vols), "size": sum(v["size"] for v in vols), "unused": sum(1 for v in vols if not v["links"]), "list": vols[:20]},
+            "containers": {"count": len(ctrs), "size": sum(c["size"] for c in ctrs), "list": sorted(ctrs, key=lambda c: -c["size"])[:20]},
+            "logs": {"size": sum(l["size"] for l in logs), "list": logs[:20], "unlimited": unlimited},
+            "fs": {"total": fs.f_blocks * fs.f_frsize, "free": fs.f_bavail * fs.f_frsize},
+            "collectedAt": time.time()}
+
+
+# ---------------- Repo drift (every 10 min locally, GitHub every 6 h): this install vs the repo it came from ----------------
+SYNC_FILE = "/etc/vpsdash/sync.json"   # written by vpsdash-dashboard-synced <commit> (install.sh does it)
+RS_EVERY, RS_GH_EVERY = 600, 6 * 3600
+
+
+def collect_repo_sync(old):
+    import hashlib, urllib.request
+    sync = json.load(open(SYNC_FILE))
+    changed = []
+    for p, h in (sync.get("files") or {}).items():
+        try:
+            with open(p, "rb") as f:
+                if hashlib.sha256(f.read()).hexdigest() != h:
+                    changed.append(p)
+        except OSError:
+            changed.append(p + " (missing)")
+    out = {"repo": sync["repo"], "commit": sync["commit"][:7], "syncedAt": sync.get("syncedAt"),
+           "pending": sync.get("pending") or [], "localChanged": changed}
+    gh = old.get("github") if old.get("commit") == out["commit"] else None
+    if gh and time.time() - gh.get("checkedAt", 0) < RS_GH_EVERY and not gh.get("error"):
+        out["github"] = gh
+    else:
+        try:
+            req = urllib.request.Request(f"https://api.github.com/repos/{sync['repo']}/commits?sha={sync.get('branch', 'main')}&per_page=50",
+                                         headers={"User-Agent": "vps-dashboard-sync-check", "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                commits = json.load(r)
+            newer, found = [], False
+            for c in commits:
+                if c["sha"].startswith(sync["commit"]):
+                    found = True
+                    break
+                newer.append({"sha": c["sha"][:7], "date": c["commit"]["committer"]["date"],
+                              "message": c["commit"]["message"].splitlines()[0][:120], "url": c.get("html_url")})
+            out["github"] = {"checkedAt": time.time(), "latest": commits[0]["sha"][:7] if commits else None,
+                             "newer": newer, "found": found}
+        except Exception as e:
+            out["github"] = {**(gh or old.get("github") or {}), "checkedAt": time.time(), "error": f"{type(e).__name__}: {str(e)[:100]}"}
+    return out
+
+
+# ---------------- Activity timeline (timeline.json, every 2 min): what changed and when, last 7 days ----------------
+TL_OUT = os.path.join(OUT_DIR, "timeline.json")
+TL_EVERY = 120
+TL_DAYS = 7
+TL_IGNORE_CTR = "zz-test-"   # throwaway test containers stay out of the timeline
+ALERTS_STATE = "/var/lib/private/vpsdash-alerts/state.json"
+_APT_PKG = re.compile(r"([^\s,(]+?)(?::\w+)? \(([^)]*)\)")
+
+
+def _tl_apt(since):
+    out = []
+    files = sorted(glob.glob("/var/log/apt/history.log*"), key=lambda p: -os.path.getmtime(p))[:3]
+    for p in files:
+        if os.path.getmtime(p) < since:
+            continue
+        try:
+            if p.endswith(".gz"):
+                import gzip
+                txt = gzip.open(p, "rt", errors="replace").read()
+            else:
+                txt = open(p, errors="replace").read()
+        except OSError:
+            continue
+        for block in txt.split("\n\n"):
+            f = {}
+            for line in block.strip().splitlines():
+                k, _, v = line.partition(": ")
+                f[k] = v
+            if "Start-Date" not in f:
+                continue
+            try:
+                t = dt.datetime.strptime(f["Start-Date"].strip(), "%Y-%m-%d  %H:%M:%S").timestamp()
+            except ValueError:
+                continue
+            if t < since:
+                continue
+            cmd = f.get("Commandline", "")
+            who = "unattended-upgrades" if "unattended-upgrade" in cmd else \
+                "Update button" if "DPkg::Lock::Timeout=900" in cmd else (f.get("Requested-By", "").split(" (")[0] or "manual") + ": " + cmd[:80]
+            changes = []
+            for kind in ("Upgrade", "Install", "Remove", "Purge"):
+                for name, ver in _APT_PKG.findall(f.get(kind, "")):
+                    v = ver.split(", ")
+                    changes.append({"kind": kind, "name": name, "from": v[0] if kind == "Upgrade" else None,
+                                    "to": v[-1] if kind == "Upgrade" else v[0]})
+            if not changes:
+                continue
+            ups = [c for c in changes if c["kind"] == "Upgrade"]
+            n = len(changes)
+            title = f"{'Updated' if ups else 'Changed'} {n} package{'s' if n != 1 else ''}"
+            notable = [c["name"] for c in changes if re.match(r"(docker-ce|containerd|crowdsec|tailscale|linux-image|openssh-server|systemd$)", c["name"])]
+            out.append({"t": t, "cat": "update", "sev": "bad" if f.get("Error") else "info",
+                        "title": title + (f" · {', '.join(notable[:3])}" if notable else ""), "source": who,
+                        "detail": ", ".join(f"{c['name']} {c['to']}" if c["kind"] != "Remove" else f"removed {c['name']}" for c in changes[:12]) + (f" … +{n - 12}" if n > 12 else ""),
+                        **({"error": f["Error"][:200]} if f.get("Error") else {})})
+    return out
+
+
+def _tl_boots(since):
+    code, txt = run(["journalctl", "--list-boots", "-o", "json", "--no-pager"])
+    out = []
+    try:
+        boots = json.loads(txt) if code == 0 else []
+    except ValueError:
+        boots = []
+    try:
+        rb = json.load(open(os.path.join(OUT_DIR, "reboot.json")))
+    except (OSError, ValueError):
+        rb = {}
+    for i, b in enumerate(boots):
+        first, last = b.get("first_entry", 0) / 1e6, b.get("last_entry", 0) / 1e6
+        if first >= since:
+            asked = rb.get("state") == "rebooting" and 0 < first - rb.get("requestedAt", 0) < 600
+            out.append({"t": first, "cat": "system", "sev": "info" if asked else "warn", "title": "Server booted",
+                        "detail": (f"Reboot button{' · ' + rb['requestedBy'] if rb.get('requestedBy') else ''} · " if asked else "") + f"kernel boot {b.get('boot_id', '')[:8]}"})
+        if i < len(boots) - 1 and last >= since:
+            out.append({"t": last, "cat": "system", "sev": "info", "title": "Server shut down / rebooted", "detail": "last log entry of the previous boot"})
+    return out
+
+
+def _tl_crowdsec(since):
+    code, txt = run(["cscli", "alerts", "list", "--since", f"{TL_DAYS * 24}h", "-l", "0", "-o", "json"], timeout=60)
+    try:
+        alerts = json.loads(txt) if code == 0 and txt.strip() else []
+    except ValueError:
+        return []
+    hours = collections.defaultdict(lambda: {"ips": set(), "scen": collections.Counter()})
+    for a in alerts or []:
+        sc = a.get("scenario") or ""
+        if "community-blocklist" in sc or sc.startswith("lists:") or not a.get("decisions"):
+            continue
+        try:
+            t = dt.datetime.fromisoformat(a["created_at"].replace("Z", "+00:00")).timestamp()
+        except (KeyError, ValueError):
+            continue
+        if t < since:
+            continue
+        hr = hours[int(t // 21600) * 21600]   # 6-hour blocks keep the list readable
+        hr["ips"].add((a.get("source") or {}).get("ip") or (a.get("source") or {}).get("value"))
+        hr["scen"][sc.split("/")[-1]] += 1
+        hr["last"] = max(hr.get("last", 0), t)
+    return [{"t": v["last"], "cat": "security", "sev": "info",
+             "title": f"CrowdSec banned {len(v['ips'])} IP{'s' if len(v['ips']) != 1 else ''}",
+             "detail": ", ".join(f"{s} ×{n}" if n > 1 else s for s, n in v["scen"].most_common(5))} for v in hours.values()]
+
+
+def _tl_journal(unit, since, rules):
+    code, txt = run(["journalctl", "-u", unit, "--since", f"@{int(since)}", "-o", "json", "--no-pager", "--output-fields=MESSAGE"], timeout=30)
+    out = []
+    for line in txt.splitlines() if code == 0 else []:
+        try:
+            j = json.loads(line)
+        except ValueError:
+            continue
+        msg = j.get("MESSAGE") if isinstance(j.get("MESSAGE"), str) else ""
+        for rx, mk in rules:
+            m = rx.search(msg)
+            if m:
+                out.append({"t": int(j["__REALTIME_TIMESTAMP"]) / 1e6, **mk(m)})
+                break
+    return out
+
+
+def _tl_docker(since):
+    code, txt = run(["docker", "events", "--since", str(int(since)), "--until", str(int(time.time())),
+                     "--filter", "type=container", "--filter", "event=die", "--filter", "event=oom",
+                     "--filter", "event=health_status", "--filter", "event=kill", "--filter", "event=start",
+                     "--format", "{{json .}}"], timeout=30)
+    out, killed, crash = [], {}, {}
+    for line in txt.splitlines() if code == 0 else []:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        act, attrs = e.get("Action", ""), (e.get("Actor") or {}).get("Attributes") or {}
+        name, t = attrs.get("name", "?"), e.get("timeNano", 0) / 1e9
+        if name.startswith(TL_IGNORE_CTR):
+            continue
+        if act == "kill":
+            killed[name] = t
+        elif act == "oom":
+            out.append({"t": t, "cat": "container", "sev": "bad", "title": f"{name} ran out of memory", "detail": "OOM kill"})
+        elif act == "die":
+            code_ = attrs.get("exitCode", "0")
+            if code_ != "0" and t - killed.get(name, 0) > 30:   # not a stop/restart someone asked for
+                prev = crash.get(name)
+                if prev and t - prev["t"] < 900:   # a crash loop: one entry, counted
+                    prev["n"] += 1
+                    prev.update(t=t, title=f"{name} crashed {prev['n']} times",
+                                detail=f"exit code {code_} · restart loop from {dt.datetime.fromtimestamp(prev['first']).strftime('%H:%M')} to {dt.datetime.fromtimestamp(t).strftime('%H:%M')}")
+                else:
+                    crash[name] = {"t": t, "first": t, "n": 1, "cat": "container", "sev": "bad", "title": f"{name} crashed", "detail": f"exit code {code_}"}
+                    out.append(crash[name])
+        elif act == "health_status: unhealthy":
+            out.append({"t": t, "cat": "container", "sev": "warn", "title": f"{name} became unhealthy", "detail": "Docker healthcheck failing"})
+    for e in out:
+        e.pop("first", None), e.pop("n", None)
+    return out
+
+
+def _tl_alerts(since):
+    try:
+        st = json.load(open(ALERTS_STATE))
+    except (OSError, ValueError):
+        return []
+    return [{"t": x["t"], "cat": "alert", "sev": "good" if x["title"].startswith("Resolved") else "bad" if x.get("priority", 3) >= 5 else "warn",
+             "title": "Push: " + x["title"], "detail": x.get("message", "")} for x in st.get("history", []) if x["t"] >= since]
+
+
+def _tl_restore(since):
+    try:
+        rt = json.load(open("/var/lib/vpsdash-backup/restore-test.json"))
+    except (OSError, ValueError):
+        return []
+    return [{"t": x["lastRun"], "cat": "backup", "sev": "good" if x.get("result") == "ok" else "bad",
+             "title": "Restore test passed" if x.get("result") == "ok" else "Restore test FAILED",
+             "detail": x.get("message") or ""} for x in rt.get("history") or [] if x.get("lastRun", 0) >= since]
+
+
+def collect_timeline(st):
+    now = time.time()
+    since = now - TL_DAYS * 86400
+    ev, errors = [], []
+    parts = [("apt", lambda: _tl_apt(since)), ("boots", lambda: _tl_boots(since)), ("crowdsec", lambda: _tl_crowdsec(since)),
+             ("docker", lambda: _tl_docker(since)), ("alerts", lambda: _tl_alerts(since)), ("restore", lambda: _tl_restore(since)),
+             ("backup", lambda: _tl_journal("vpsdash-backup.service", since, [
+                 (re.compile(r" ok$"), lambda m: {"cat": "backup", "sev": "good", "title": "Backup completed", "detail": "restic snapshot sent"}),
+                 (re.compile(r"FAILED: (.*)"), lambda m: {"cat": "backup", "sev": "bad", "title": "Backup failed", "detail": m.group(1)[:200]})])),
+             ("upgrade", lambda: _tl_journal("vpsdash-upgrade.service", since, [
+                 (re.compile(r"Failed with result|failed"), lambda m: {"cat": "update", "sev": "bad", "title": "Update button run failed", "detail": "see /var/log/vpsdash-upgrade.log"})]))]
+    for name, fn in parts:
+        try:
+            ev += fn()
+        except Exception as e:
+            errors.append(f"{name}: {type(e).__name__}")
+    for l in (st.get("ssh") or {}).get("logins") or []:
+        try:
+            t = dt.datetime.fromisoformat(l["t"]).timestamp()
+        except (KeyError, ValueError):
+            continue
+        if t >= since:
+            pub = l.get("src") in ("public", "unknown")
+            ev.append({"t": t, "cat": "login", "sev": "bad" if pub else "info", "title": f"SSH login as {l.get('user')}",
+                       "detail": f"from {l.get('ip')} ({l.get('src')}, {l.get('method')}{', key ' + l['key'] if l.get('key') else ''})"})
+    dw = st.get("dockwatch") or {}
+    for u in dw.get("updates") or []:
+        try:
+            t = dt.datetime.fromisoformat(u["t"][:26].rstrip("Z") + "+00:00").timestamp()
+        except (KeyError, ValueError):
+            continue
+        if t >= since:
+            ev.append({"t": t, "cat": "container", "sev": "info", "title": f"Dockwatch updated {u.get('image')}", "detail": f"new image {u.get('id', '')}, container recreated"})
+    for s in dw.get("sessions") or []:
+        if s.get("failed"):
+            try:
+                t = dt.datetime.fromisoformat(s["t"][:26].rstrip("Z") + "+00:00").timestamp()
+            except (KeyError, ValueError):
+                continue
+            if t >= since:
+                ev.append({"t": t, "cat": "container", "sev": "bad", "title": f"Dockwatch: {s['failed']} update(s) failed", "detail": "docker attach dockwatch / docker logs dockwatch"})
+    ev.sort(key=lambda e: -e["t"])
+    return {"ok": True, "generatedAt": now, "days": TL_DAYS, "events": ev[:600], **({"errors": errors} if errors else {})}
 
 
 def main():
@@ -819,10 +1214,41 @@ def main():
     except Exception as e:
         st["ssh"] = {"ok": False, "error": f"collect_ssh failed: {type(e).__name__}: {str(e)[:120]}"}
     d_old = old.get("dockwatch") or {}
-    if d_old.get("ok") and now - old.get("_dwAt", 0) < 300:
+    # refresh every 5 min, or as soon as Dockwatch logs something (a run from the dashboard's Check now button)
+    _, lp = run(["docker", "inspect", "-f", "{{.LogPath}}", "dockwatch"])
+    try:
+        dw_key = os.path.getmtime(lp.strip())
+    except OSError:
+        dw_key = None
+    if d_old.get("ok") and now - old.get("_dwAt", 0) < 300 and d_old.get("_logKey") == dw_key:
         st["dockwatch"], st["_dwAt"] = d_old, old["_dwAt"]
     else:
-        st["dockwatch"], st["_dwAt"] = safe(collect_dockwatch), now
+        def dockwatch():
+            return collect_dockwatch(d_old)
+        st["dockwatch"], st["_dwAt"] = safe(dockwatch), now
+        st["dockwatch"]["_logKey"] = dw_key
+    try:
+        st["containers"], st["_restartLog"] = collect_containers(old.get("containers") or {}, old.get("_restartLog") or {})
+    except Exception as e:
+        st["containers"], st["_restartLog"] = {"ok": False, "error": f"collect_containers failed: {type(e).__name__}: {str(e)[:120]}"}, old.get("_restartLog") or {}
+    rs_old = old.get("repoSync") or {}
+    try:
+        sync_m = os.path.getmtime(SYNC_FILE)
+    except OSError:
+        sync_m = None
+    if rs_old.get("ok") and now - old.get("_rsAt", 0) < RS_EVERY and rs_old.get("_syncM") == sync_m and "--repo-sync" not in sys.argv:
+        st["repoSync"], st["_rsAt"] = rs_old, old["_rsAt"]
+    elif sync_m is None:
+        st["repoSync"], st["_rsAt"] = {"ok": False, "error": "not set up: run vpsdash-dashboard-synced <commit>"}, now
+    else:
+        def repo_sync():
+            return collect_repo_sync(rs_old if rs_old.get("ok") else {})
+        st["repoSync"], st["_rsAt"] = {**safe(repo_sync), "_syncM": sync_m}, now
+    dd_old = old.get("dockerDisk") or {}
+    if dd_old.get("ok") and now - old.get("_ddAt", 0) < DD_EVERY and "--docker-disk" not in sys.argv:
+        st["dockerDisk"], st["_ddAt"] = dd_old, old["_ddAt"]
+    else:
+        st["dockerDisk"], st["_ddAt"] = safe(collect_docker_disk), now
     try:
         st["tailnet"], st["_tsraw"] = collect_tailnet(old.get("tailnet") or {}, old.get("_tsraw") or {}, now)
         st["tailnet"]["ok"] = True
@@ -846,6 +1272,21 @@ def main():
         st["pqcheck"]["nextAt"] = st["_pqAt"] + (PQ_EVERY if st["pqcheck"].get("ok") else PQ_RETRY)
     except Exception as e:
         st["pqcheck"] = {"ok": False, "error": f"pqcheck scheduling failed: {type(e).__name__}: {str(e)[:120]}"}
+    # Activity timeline: separate file, every TL_EVERY s (after ssh/dockwatch, which it reuses)
+    try:
+        tl_age = now - os.path.getmtime(TL_OUT)
+    except OSError:
+        tl_age = None
+    if tl_age is None or tl_age >= TL_EVERY or "--timeline" in sys.argv:
+        try:
+            tl = collect_timeline(st)
+        except Exception as e:
+            tl = {"ok": False, "error": f"collect_timeline failed: {type(e).__name__}: {str(e)[:120]}", "generatedAt": now}
+        tt = TL_OUT + ".tmp"
+        with open(tt, "w") as f:
+            json.dump(tl, f, separators=(",", ":"))
+        os.chmod(tt, 0o644)
+        os.replace(tt, TL_OUT)
     # Geo map: separate file, rebuilt every GEO_EVERY s (parses ~30 days of logs)
     try:
         age = now - os.path.getmtime(GEO_OUT)

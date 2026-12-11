@@ -1,0 +1,247 @@
+#!/usr/bin/python3 -I
+"""Push the VPS Dashboard's problems to the phone via the self-hosted ntfy (topic vps-alerts).
+
+Runs every minute from vpsdash-alerts.timer as an unprivileged DynamicUser. It reads the
+dashboard's /api/live (127.0.0.1:8095), applies the same checks as the page's banner plus
+Uptime Kuma monitors, and sends one message when a problem has lasted long enough, a reminder
+every 24 h while it lasts, and a "Resolved" message when it clears.
+State: /var/lib/vpsdash-alerts/state.json. Config: /etc/vpsdash-alerts/env (NTFY_URL, NTFY_TOPIC, NTFY_TOKEN).
+Test: vpsdash-alerts --test (sends one test message), --dry-run (prints what is active, sends nothing).
+"""
+import datetime as dt, json, os, socket, sys, time, urllib.request
+
+DASH = os.environ.get("DASHBOARD_URL", "http://127.0.0.1:8095")
+NTFY_URL = os.environ.get("NTFY_URL", "http://127.0.0.1:2586").rstrip("/")
+TOPIC = os.environ.get("NTFY_TOPIC", "vps-alerts")
+TOKEN = os.environ.get("NTFY_TOKEN", "")
+STATE = os.path.join(os.environ.get("STATE_DIRECTORY", "/var/lib/vpsdash-alerts"), "state.json")
+CLICK = os.environ.get("CLICK_URL", "")   # e.g. the dashboard's tailnet URL; tapping an alert opens it
+HOST = os.environ.get("SITE_NAME") or socket.gethostname()
+REMIND = 24 * 3600
+CLEAR_AFTER = 2          # runs (minutes) a problem must be gone before "Resolved"
+MAX_PER_RUN = 8
+
+
+def get_json(url, timeout=20):
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return json.load(r)
+
+
+def send(title, message, priority=3, tags=()):
+    body = {"topic": TOPIC, "title": title, "message": message, "priority": priority, "tags": list(tags), **({"click": CLICK} if CLICK else {})}
+    req = urllib.request.Request(NTFY_URL, data=json.dumps(body).encode(), method="POST",
+                                 headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=15).read()
+
+
+def ago(sec):
+    sec = int(sec)
+    return f"{sec // 60} min" if sec < 7200 else f"{sec // 3600} h" if sec < 172800 else f"{sec // 86400} d"
+
+
+def container_problem(c):
+    """Same rule as container_problem() in vpsdash-hoststatus and ctrProblem() in the dashboard."""
+    if c.get("restarting") or c.get("restarts1h", 0) >= 3:
+        return f"restarting repeatedly ({c.get('restarts1h', 0)} restarts in the last hour)"
+    if c.get("state") == "dead":
+        return "dead"
+    if not c.get("running") and c.get("policy") != "no" and (c.get("oomKilled") or c.get("exitCode") not in (0, 137, 143)):
+        return "stopped: out of memory" if c.get("oomKilled") else f"stopped with exit code {c.get('exitCode')}"
+    if c.get("health") == "unhealthy":
+        return f"unhealthy ({c.get('healthFailing', 0)} failed checks)"
+    return None
+
+
+def checks(live):
+    """Return {key: (need_runs, priority, title, message, resolvable)} for every current problem."""
+    out = {}
+
+    def add(key, title, msg, need=2, prio=3, resolvable=True):
+        out[key] = (need, prio, title, msg, resolvable)
+
+    now = time.time()
+    for src, label in (("beszel", "Beszel"), ("kuma", "Uptime Kuma"), ("traffic", "NPM logs"),
+                       ("crowdsec", "CrowdSec"), ("tailscale", "Tailscale")):
+        p = live.get(src) or {}
+        if not p.get("ok"):
+            add(f"src:{src}", f"{label} data unavailable", p.get("error") or "no data", need=5)
+
+    for m in (live.get("kuma") or {}).get("monitors") or []:
+        if m.get("status") == "down":
+            add(f"down:{m['name']}", f"{m['name']} is down", f"Uptime Kuma reports {m.get('url') or m['name']} down.", need=2, prio=4)
+        if m.get("certDays") is not None and m["certDays"] < 14:
+            add(f"cert:{m['name']}", f"{m['name']} certificate expires soon", f"{m['certDays']:.0f} days left on {m.get('url')}. NPM should renew it at 30 days; check Let's Encrypt in NPM.", need=1)
+
+    b = live.get("backup") or {}
+    if b.get("ok") and not b.get("healthy"):
+        msg = b.get("message") if b.get("lastResult") == "error" else \
+            f"Last successful backup {b['ageHours']} h ago" if b.get("lastSuccess") else "No successful backup yet"
+        add("backup", "Backup problem", msg, need=1, prio=4)
+
+    rt = b.get("restoreTest") if b.get("ok") else None
+    if rt and rt.get("result") != "ok":
+        add("restoretest", "Backup restore test failed", rt.get("message") or "see the Backups card", need=1, prio=4)
+    elif rt and now - rt.get("lastRun", now) > 40 * 86400:
+        add("restoretest:stale", "Backup restore test overdue", "The monthly restore drill hasn't run for over 40 days (vpsdash-restore-test.timer).", need=1)
+    hs = live.get("host") or {}
+    if hs and not hs.get("ok") and hs.get("error"):
+        add("host:stale", "Host status collector problem", hs["error"], need=3)
+    p = hs.get("protection") or {}
+    if p.get("ok"):
+        for t in p.get("tables") or []:
+            if not t.get("loaded"):
+                add(f"nft:{t['name']}", "Firewall table missing", f"nft table {t['family']} {t['name']} is not loaded.", prio=5)
+        if any(t["name"] == "hostfw" and t.get("loaded") for t in p.get("tables") or []) and not p.get("hostfwPolicyDrop"):
+            add("hostfw:policy", "Firewall policy is not drop", "hostfw input policy is not drop: every listener may be public.", prio=5)
+        fb = next((x for x in p.get("bouncers") or [] if x.get("firewall")), None)
+        if not fb:
+            add("bouncer", "CrowdSec bouncer missing", "The firewall bouncer is not registered: bans are not enforced.", prio=5)
+        elif fb.get("ageSec") is None or fb["ageSec"] > 600:
+            add("bouncer", "CrowdSec bouncer stale", "The firewall bouncer last pulled " + ("never" if fb.get("ageSec") is None else ago(fb["ageSec"]) + " ago") + ": new bans may not be enforced.", prio=4)
+        for u in p.get("units") or []:
+            if u.get("active") != "active":
+                add(f"unit:{u['unit']}", f"{u['unit']} is {u.get('active')}", f"systemd unit {u['unit']} is {u.get('active')} ({u.get('sub')}).", prio=4)
+    for l in (hs.get("ssh") or {}).get("logins") or []:
+        if l.get("src") in ("public", "unknown"):
+            t = dt.datetime.fromisoformat(l["t"]).timestamp()
+            if now - t < 86400:
+                add(f"ssh:{l['t']}:{l['ip']}", "SSH login from a public IP",
+                    f"{l['user']} logged in from {l['ip']} ({l.get('method')}{', key ' + l['key'] if l.get('key') else ''}) at {dt.datetime.fromtimestamp(t).strftime('%a %H:%M')}. If this wasn't you, act now.",
+                    need=1, prio=5, resolvable=False)
+    fs = (hs.get("dockerDisk") or {}).get("fs") or {}
+    if fs.get("total") and (fs["total"] - fs["free"]) / fs["total"] > 0.85:
+        add("disk", "Disk almost full", f"{round((fs['total'] - fs['free']) / fs['total'] * 100)}% used, {fs['free'] / 1e9:.1f} GB free. "
+            "Unused Docker images and build cache can be removed with docker image prune -a / docker builder prune.", need=1, prio=4)
+    ck = hs.get("containers") or {}
+    for c in ck.get("containers") or [] if ck.get("ok") else []:
+        why = container_problem(c)
+        if why:
+            unhealthy = why.startswith("unhealthy")
+            add(f"ctr:{c['name']}", f"Container {c['name']} {'unhealthy' if unhealthy else 'problem'}",
+                f"{c['name']} is {why}." + (f" Last check: {c['healthOutput']}" if unhealthy and c.get("healthOutput") else ""),
+                need=3 if unhealthy else 2, prio=4)
+    d = hs.get("dockwatch") or {}
+    if d.get("ok") and not d.get("running"):
+        add("dockwatch", "Dockwatch is not running", "Containers are not being auto-updated.")
+    x = hs.get("exposure") or {}
+    if x.get("ok"):
+        for r in x.get("unexpected") or []:
+            port = f"{'UDP ' if r.get('proto') == 'udp' else ''}{r.get('port')}"
+            add(f"expose:{r.get('proto')}:{r.get('port')}", f"Unexpected public port {port}",
+                f"Port {port} is reachable from the internet ({'Docker: ' + str(r.get('container')) if r.get('via') == 'docker' else r.get('process')}).", prio=5)
+        if not x.get("clean") and not x.get("unexpected"):
+            add("expose:rules", "Firewall rules drifted", "hostfw rules differ from the expected 22/80/443/UDP 41641.", prio=4)
+    na = hs.get("netaudit") or {}
+    if na.get("ok") and na.get("drift"):
+        add("netaudit:drift", "Tailnet grant drift", f"{na['drift']} port(s) on tailnet peers are reachable from the VPS beyond the expected grants.", prio=4)
+    if na.get("finishedAt") and (not na.get("ok") or (na.get("ageSec") or 0) > 13 * 3600):
+        add("netaudit:stale", "Tailnet audit not running", na.get("error") or f"Last ran {ago(na.get('ageSec') or 0)} ago.", need=1)
+    pq = hs.get("pqcheck") or {}
+    if pq.get("ok"):
+        for r in pq.get("results") or []:
+            if r.get("status") not in ("PQ", "PQ-NONSTD", "ERROR"):
+                add(f"pq:{r.get('host')}:{r.get('port')}", "Post-quantum check failed",
+                    f"{r.get('protocol')} {r.get('host')}:{r.get('port')} negotiates {r.get('negotiated') or r.get('status')} ({r.get('status')}).", need=1)
+        if now - (pq.get("checkedAt") or now) > 8 * 86400:
+            add("pq:stale", "Post-quantum check not running", f"Last ran {ago(now - pq['checkedAt'])} ago.", need=1)
+    elif pq.get("checkedAt") or pq.get("error"):
+        add("pq:error", "Post-quantum check failed", str(pq.get("error")), need=1)
+    gh = ((hs.get("repoSync") or {}).get("github") or {})
+    if gh.get("newer"):
+        n = len(gh["newer"])
+        add(f"repo:{gh.get('latest')}", "Dashboard repo has updates", f"{n} commit{'s' if n > 1 else ''} on GitHub not on this server yet: "
+            + "; ".join(c["message"] for c in gh["newer"][:3]), need=1, prio=2, resolvable=False)
+    bw = live.get("bandwidth") or {}
+    if bw.get("ok") and bw.get("capBytes") and (bw.get("projected") or 0) > bw["capBytes"] * 0.8:
+        add("bandwidth", "Bandwidth cap warning", f"Projected to reach {round(bw['projected'] / bw['capBytes'] * 100)}% of the monthly cap.", need=1, prio=4)
+    return out
+
+
+def main():
+    if not TOKEN:
+        sys.exit("NTFY_TOKEN missing (/etc/vpsdash-alerts/env)")
+    if "--test" in sys.argv:
+        send("Test alert", f"{HOST} alerts reach this phone.", tags=["white_check_mark"])
+        print("sent")
+        return
+    try:
+        state = json.load(open(STATE))
+    except Exception:
+        state = {"active": {}}
+    act = state.setdefault("active", {})
+    now = time.time()
+    try:
+        live = get_json(DASH + "/api/live")
+        found = checks(live)
+    except Exception as e:
+        found = {"dashboard": (3, 4, "VPS Dashboard unreachable", f"/api/live failed ({type(e).__name__}): no checks are running.", True)}
+        # keep the other problems as they were: we can't tell whether they cleared
+        for k in act:
+            if k != "dashboard":
+                act[k]["missing"] = 0
+                found.setdefault(k, None)
+    # Dashboard Reboot button: say when the server is back (once per request)
+    try:
+        rb = json.load(open("/var/lib/vpsdash-hoststatus/reboot.json"))
+        booted = now - float(open("/proc/uptime").read().split()[0])
+        if rb.get("state") == "rebooting" and booted > rb.get("requestedAt", now) and state.get("rebootSeen") != rb["requestedAt"] \
+                and "dashboard" not in found:
+            state["rebootSeen"] = rb["requestedAt"]
+            back_msg = f"Rebooted from the dashboard: booted {int(booted - rb['requestedAt'])} s after the request, checks running again."
+        else:
+            back_msg = None
+    except (OSError, ValueError):
+        back_msg = None
+    if "--dry-run" in sys.argv:
+        for k, v in found.items():
+            if v:
+                print(f"{k}: {v[2]} | {v[3]}")
+        return
+    queue = [(3, f"{HOST} is back online", back_msg, ["white_check_mark"])] if back_msg else []
+    for k, v in found.items():
+        if v is None:
+            continue
+        need, prio, title, msg, resolvable = v
+        a = act.setdefault(k, {"since": now, "streak": 0, "sentAt": None})
+        a.update(streak=a["streak"] + 1, missing=0, title=title, resolvable=resolvable)
+        if a["sentAt"] is None and a["streak"] >= need:
+            queue.append((prio, title, msg, ["warning"] if prio < 5 else ["rotating_light"]))
+            a["sentAt"] = now
+        elif a["sentAt"] and now - a["sentAt"] > REMIND and resolvable:
+            queue.append((prio, "Still: " + title, f"{msg}\nOngoing for {ago(now - a['since'])}.", ["warning"]))
+            a["sentAt"] = now
+    for k in list(act):
+        if k in found:
+            continue
+        a = act[k]
+        a["missing"] = a.get("missing", 0) + 1
+        if a["missing"] >= CLEAR_AFTER or not a.get("sentAt"):
+            if a.get("sentAt") and a.get("resolvable", True):
+                queue.append((3, "Resolved: " + a["title"], f"Cleared after {ago(now - a['since'])}.", ["white_check_mark"]))
+            if a.get("resolvable", True) or now - a["since"] > 2 * 86400:
+                del act[k]
+    if len(queue) > MAX_PER_RUN:
+        rest = queue[MAX_PER_RUN - 1:]
+        queue = queue[:MAX_PER_RUN - 1] + [(max(q[0] for q in rest), f"{len(rest)} more alerts", "\n".join(q[1] for q in rest), ["warning"])]
+    hist = [x for x in state.get("history", []) if now - x["t"] < 8 * 86400]
+    for prio, title, msg, tags in queue:
+        try:
+            send(title, msg, prio, tags)
+            hist.append({"t": now, "title": title, "message": msg[:300], "priority": prio})   # for the dashboard timeline
+        except Exception as e:
+            print(f"send failed: {type(e).__name__}: {e}")
+            # retry next minute: mark unsent
+            for a in act.values():
+                if a.get("title") == title.removeprefix("Still: ") and a.get("sentAt") == now:
+                    a["sentAt"] = None
+    state["history"] = hist[-300:]
+    tmp = STATE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f)
+    os.replace(tmp, STATE)
+    if queue:
+        print("sent: " + "; ".join(q[1] for q in queue))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,10 @@
+base-url: "https://myvps.tailXXXX.ts.net:8444"   # the URL your phone uses (tailscale serve)
+listen-http: ":80"
+behind-proxy: true
+cache-file: /var/lib/ntfy/cache.db
+cache-duration: "72h"
+auth-file: /var/lib/ntfy/user.db
+auth-default-access: deny-all
+enable-signup: false
+enable-login: true
+log-level: info

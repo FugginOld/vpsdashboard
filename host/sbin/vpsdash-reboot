@@ -1,0 +1,74 @@
+#!/usr/bin/python3 -I
+"""Reboot the VPS on request from the VPS Dashboard's Reboot button.
+
+Started (as root) by vpsdash-reboot.path when the dashboard container (uid 65534) creates
+/var/lib/vpsdash-actions/reboot.request. The file's contents are ignored apart from a short
+"requested by" note. Refuses while an update, unattended-upgrades or the backup is running.
+Status: /var/lib/vpsdash-hoststatus/reboot.json (0644). Tells the phone via ntfy before rebooting;
+vpsdash-alerts sends "back online" after the boot.
+"""
+import json, os, re, socket, subprocess, time, urllib.request
+
+REQ = "/var/lib/vpsdash-actions/reboot.request"
+OUT = "/var/lib/vpsdash-hoststatus/reboot.json"
+BUSY = ["vpsdash-upgrade.service", "apt-daily-upgrade.service", "apt-daily.service", "unattended-upgrades-shutdown.service",
+        "vpsdash-backup.service"]
+
+
+def write(doc):
+    tmp = OUT + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(doc, f)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, OUT)
+
+
+def take_request():
+    by = None
+    try:
+        fd = os.open(REQ, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            if os.fstat(fd).st_size <= 4096:
+                by = json.loads(os.read(fd, 4096) or b"{}").get("by")
+        finally:
+            os.close(fd)
+    except Exception:
+        pass
+    try:
+        os.unlink(REQ)
+    except FileNotFoundError:
+        pass
+    return re.sub(r"[^\w@.+\- ]", "", str(by))[:80] if by else None
+
+
+def notify(title, msg):
+    try:
+        env = dict(l.strip().split("=", 1) for l in open("/etc/vpsdash-alerts/env") if "=" in l)
+        body = {"topic": env.get("NTFY_TOPIC", "vps-alerts"), "title": title, "message": msg, "priority": 3, "tags": ["arrows_counterclockwise"]}
+        req = urllib.request.Request(env.get("NTFY_URL", "http://127.0.0.1:2586"), data=json.dumps(body).encode(), method="POST",
+                                     headers={"Authorization": "Bearer " + env["NTFY_TOKEN"], "Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=5).read()
+    except Exception:
+        pass
+
+
+def main():
+    by = take_request()
+    now = time.time()
+    busy = [u for u in BUSY if subprocess.run(["systemctl", "is-active", "--quiet", u]).returncode == 0]
+    uptime = float(open("/proc/uptime").read().split()[0])
+    if uptime < 300:   # guard against any chance of a reboot loop
+        write({"state": "refused", "requestedAt": now, "requestedBy": by, "message": f"Not rebooted: the server booted only {int(uptime)} s ago."})
+        return
+    if busy:
+        write({"state": "refused", "requestedAt": now, "requestedBy": by,
+               "message": "Not rebooted: " + ", ".join(u.removesuffix(".service") for u in busy) + " is running. Try again when it finishes."})
+        return
+    write({"state": "rebooting", "requestedAt": now, "requestedBy": by, "message": "Reboot started"})
+    notify(f"Rebooting {socket.gethostname()}", f"Requested from the dashboard{' by ' + by if by else ''}. Back in about a minute.")
+    subprocess.run(["sync"])
+    subprocess.run(["systemctl", "reboot"])
+
+
+if __name__ == "__main__":
+    main()

@@ -4,6 +4,9 @@
 #   ./install.sh --netaudit      also the 6-hourly tailnet grant audit (needs nmap)
 #   ./install.sh --backup        also the nightly restic backup job (needs restic)
 #   ./install.sh --update-button also the Maintenance card's Update button (root apt upgrade on click)
+#   ./install.sh --reboot-button also its Reboot button (shown only when a reboot is required)
+#   ./install.sh --alerts        push alerts via ntfy every minute (see extras/ntfy/README.md)
+#   ./install.sh --restore-test  monthly restore drill of the latest backup (needs --backup set up)
 # Existing config (.env, services.json, /etc/vpsdash*) is never overwritten. The host firewall
 # (host/etc/nftables-hostfw.nft) is NOT installed: see the README, it can lock you out.
 set -euo pipefail
@@ -11,12 +14,15 @@ cd "$(dirname "$0")"
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
 
 STACK=${STACK_DIR:-/opt/stacks/vps-dashboard}
-NETAUDIT=0; BACKUP=0; UPDATEBTN=0
+NETAUDIT=0; BACKUP=0; UPDATEBTN=0; REBOOTBTN=0; ALERTS=0; RESTORETEST=0
 for a in "$@"; do
   case $a in
     --netaudit) NETAUDIT=1 ;;
     --backup) BACKUP=1 ;;
     --update-button) UPDATEBTN=1 ;;
+    --reboot-button) REBOOTBTN=1 ;;
+    --alerts) ALERTS=1 ;;
+    --restore-test) RESTORETEST=1 ;;
     *) echo "unknown option $a"; exit 1 ;;
   esac
 done
@@ -39,7 +45,7 @@ install -m 644 dashboard/compose.yaml "$STACK/compose.yaml"
 [ -e "$STACK/services.json" ] || { install -m 644 dashboard/services.example.json "$STACK/services.json"; echo "created $STACK/services.json: edit it"; }
 
 echo "== host scripts and units"
-install -m 755 host/sbin/vpsdash-hoststatus /usr/local/sbin/
+install -m 755 host/sbin/vpsdash-hoststatus host/sbin/vpsdash-dashboard-synced /usr/local/sbin/
 install -m 644 host/etc/nftables-tsacct.nft /etc/
 install -m 644 host/systemd/vpsdash-hoststatus.{service,timer} host/systemd/tsacct.service /etc/systemd/system/
 mkdir -p /etc/vpsdash /var/lib/vpsdash-hoststatus /var/lib/vpsdash-backup
@@ -70,9 +76,32 @@ if [ $UPDATEBTN = 1 ]; then
   install -d -o 65534 -g 65534 -m 0700 /var/lib/vpsdash-actions   # the container's only writable folder
   UNITS="$UNITS vpsdash-upgrade.path"
 fi
+if [ $REBOOTBTN = 1 ]; then
+  install -m 755 host/sbin/vpsdash-reboot /usr/local/sbin/
+  install -m 644 host/systemd/vpsdash-reboot.{service,path} /etc/systemd/system/
+  install -d -o 65534 -g 65534 -m 0700 /var/lib/vpsdash-actions
+  UNITS="$UNITS vpsdash-reboot.path"
+fi
+if [ $ALERTS = 1 ]; then
+  install -m 755 host/sbin/vpsdash-alerts /usr/local/sbin/
+  install -m 644 host/systemd/vpsdash-alerts.{service,timer} /etc/systemd/system/
+  mkdir -p /etc/vpsdash-alerts; chmod 700 /etc/vpsdash-alerts
+  [ -e /etc/vpsdash-alerts/env ] || { install -m 600 host/etc/alerts.env.example /etc/vpsdash-alerts/env; echo "created /etc/vpsdash-alerts/env: add the ntfy token (extras/ntfy/README.md)"; }
+  UNITS="$UNITS vpsdash-alerts.timer"
+fi
+if [ $RESTORETEST = 1 ]; then
+  [ -e /etc/vpsdash-backup/env ] || { echo "--restore-test needs the backup set up first (--backup, /etc/vpsdash-backup/env)"; exit 1; }
+  install -m 755 host/sbin/vpsdash-restore-test /usr/local/sbin/
+  install -m 644 host/systemd/vpsdash-restore-test.{service,timer} /etc/systemd/system/
+  UNITS="$UNITS vpsdash-restore-test.timer"
+fi
 
 systemctl daemon-reload
 systemctl enable --now $UNITS
+# Repo drift check: remember which commit this install came from (Maintenance card, "Dashboard code")
+if git rev-parse HEAD >/dev/null 2>&1; then
+  STACK_DIR="$STACK" /usr/local/sbin/vpsdash-dashboard-synced "$(git rev-parse HEAD)"
+fi
 systemctl start vpsdash-hoststatus.service || true
 
 echo "== starting container"

@@ -1,0 +1,7 @@
+[Unit]
+Description=Reboot the VPS (VPS Dashboard Reboot button)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vpsdash-reboot
+TimeoutStartSec=60

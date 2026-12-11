@@ -23,6 +23,14 @@ installed as an app (PWA, needs HTTPS).
 | Tailnet grant audit | `vpsdash-netaudit` (root, nmap over `tailscale0`, every 6 h) | `--netaudit` |
 | Backups | `/var/lib/vpsdash-backup/status.json` | `--backup` (restic), or any job that writes that file |
 | Update button (Maintenance card) | `vpsdash-upgrade` (root, on request) | `--update-button` |
+| Reboot button (Maintenance card, only when a reboot is needed) | `vpsdash-reboot` (root, on request) | `--reboot-button` |
+| Services table status, health, restarts; crash/unhealthy alerts | `docker inspect` in the collector (every minute) | Docker |
+| Docker disk (images, build cache, volumes, logs) | `docker system df -v` in the collector (every 10 min) | Docker |
+| Activity (7-day timeline: updates, reboots, bans, crashes, backups, logins, alerts) | collector, every 2 min → `timeline.json` | none |
+| Dockwatch **Check now** | Dockwatch HTTP API (`/v1/update`) | `DOCKWATCH_API_TOKEN` in `.env` |
+| Restore test row (Backups card) | `vpsdash-restore-test` (root, monthly) | `--restore-test` (needs `--backup`) |
+| Dashboard code (Maintenance card): repo updates / local changes | collector: GitHub API every 6 h, file hashes every 10 min | none (`install.sh` records the commit) |
+| Push alerts to your phone | `vpsdash-alerts` (every minute) → ntfy | `--alerts`, see `extras/ntfy/README.md` |
 
 Every source is optional. When a source isn't configured, its card says so.
 
@@ -37,7 +45,7 @@ Admin UIs bind to `127.0.0.1` and are published on the tailnet with `tailscale s
 ```bash
 apt install python3 nftables python3-maxminddb      # do NOT enable nftables.service
 git clone https://github.com/FugginOld/vpsdashboard && cd vpsdashboard
-./install.sh                    # add --netaudit, --backup and/or --update-button if wanted
+./install.sh                    # options: --netaudit --backup --update-button --reboot-button --alerts --restore-test
 ```
 
 `install.sh` copies the stack to `/opt/stacks/vps-dashboard` (override with `STACK_DIR=`). It
@@ -77,6 +85,64 @@ full output: `/var/log/vpsdash-upgrade.log` (root only).
 The dashboard has no login of its own: **anyone who can open it can press the button**, so limit who
 reaches it with your tailnet policy. Without `--update-button` the button stays hidden.
 
+### Reboot button (optional)
+
+With `--reboot-button`, a **Reboot now** button appears under the Maintenance card's Reboot/Kernel
+rows, but only when a reboot is required or a newer kernel is installed. It works like the Update
+button (`POST /api/reboot`, header `X-Dashboard-Action: reboot`, `reboot.request` →
+`vpsdash-reboot.path`). The root job refuses when the machine has been up for less than 5 minutes
+(so it can never loop) or while an update, apt job or backup is running. With `--alerts` your phone
+gets a message before the reboot and another when the server is back. Test it with the path unit
+stopped: a valid request really reboots.
+
+### Push alerts (optional)
+
+`--alerts` installs `vpsdash-alerts`, which runs every minute (as a systemd DynamicUser that may only
+talk to localhost). It reads the dashboard's own `/api/live` and sends the same problems the page
+banner shows to [ntfy](https://ntfy.sh): data sources down, firewall or CrowdSec bouncer problems,
+unexpected public ports, tailnet grant drift, stopped key units, a failing post-quantum check,
+failing containers, disk over 85 %, the bandwidth cap, Uptime Kuma monitors down or certificates
+under 14 days, backup or restore-test problems, new commits in this repo, and the dashboard itself
+being unreachable. One message per problem,
+a reminder every 24 h, "Resolved" after two clean runs, at most 8 messages per run. SSH logins from
+outside the tailnet alert immediately at top priority. Set it up with `extras/ntfy/README.md`
+(private ntfy server reachable only over the tailnet), then put the token in
+`/etc/vpsdash-alerts/env` and run the `--test` command shown there.
+
+### Container health
+
+The collector inspects every container each minute. The services table shows each one's state,
+Docker healthcheck, uptime and restarts in the last 24 h; containers missing from `services.json`
+are added as "not in list". A container counts as a problem when it is restarting or restarted 3+
+times in an hour, is dead, is unhealthy, or stopped on its own (OOM or an exit code other than
+0/137/143) despite a restart policy. Problems show in the banner, on the timeline and as alerts.
+Name throwaway test containers `zz-test-*`; the timeline ignores them.
+
+### Dockwatch Check now (optional)
+
+If you run [Dockwatch](https://github.com/fugginold/dockwatch), the Dockwatch card can start a scan.
+Give Dockwatch `--http-api-update --http-api-periodic-polls` (without the second flag the API
+turns the schedule off), a token in `DOCKWATCH_HTTP_API_TOKEN`, and publish its port 8080 on
+`127.0.0.1:8097`. Put the same token in the dashboard's `.env` as `DOCKWATCH_API_TOKEN`. A scan
+updates anything stale, exactly like the scheduled run.
+
+### Restore test (optional)
+
+`--restore-test` runs `vpsdash-restore-test` on the 1st of each month at 04:30 (server time). It restores
+from the newest snapshot into a private temp dir, which is deleted afterwards: the backup's staging
+folder (database copies), the paths in `RESTORE_TEST_PATHS` (backup env) and 25 random files,
+with `restic restore --verify`. Each SQLite copy must pass `PRAGMA integrity_check` and the Uptime
+Kuma dump must be complete. The result shows on the Backups card and the timeline, and alerts when it
+fails or is over 40 days old. Run it now: `systemctl start vpsdash-restore-test`.
+
+### Dashboard code check
+
+`install.sh` records the commit you installed from (`vpsdash-dashboard-synced`, file
+`/etc/vpsdash/sync.json`, which also holds a hash of every installed file). The Maintenance card then
+shows newer commits on GitHub (checked every 6 h, unauthenticated API) and installed files you have
+changed since. For a fork, run `vpsdash-dashboard-synced <commit> --repo you/yourfork`. After
+updating, run `install.sh` again or `vpsdash-dashboard-synced <commit>`.
+
 ### Host firewall (optional, careful)
 
 The **Public exposure** card reads the `inet hostfw` table. `host/etc/nftables-hostfw.nft` +
@@ -110,9 +176,11 @@ dashboard/            -> /opt/stacks/vps-dashboard
   app/server.py       backend (stdlib only)
   app/static/         index.html (whole UI), PWA manifest + icons, world map
 host/
-  sbin/               vpsdash-hoststatus, vpsdash-netaudit, vpsdash-backup
-  systemd/            their units/timers, tsacct.service, hostfw.service
+  sbin/               vpsdash-hoststatus, -netaudit, -backup, -upgrade, -reboot, -alerts,
+                      -restore-test, -dashboard-synced
+  systemd/            their units/timers/paths, tsacct.service, hostfw.service
   etc/                nftables-tsacct.nft (counters only), nftables-hostfw.nft, config examples
+extras/ntfy/          private ntfy server for push alerts
 install.sh
 ```
 

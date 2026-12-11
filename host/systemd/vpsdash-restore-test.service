@@ -1,0 +1,13 @@
+[Unit]
+Description=Monthly restore drill of the latest restic snapshot (VPS Dashboard)
+Wants=network-online.target tailscaled.service
+After=network-online.target tailscaled.service vpsdash-backup.service
+Conflicts=vpsdash-backup.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vpsdash-restore-test
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=1h
+PrivateTmp=yes

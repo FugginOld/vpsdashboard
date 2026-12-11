@@ -1,0 +1,128 @@
+#!/usr/bin/python3 -I
+"""Monthly restore drill: prove the latest restic snapshot can actually be restored and used.
+
+Restores, from the newest snapshot in the restic repository, into a private temp dir:
+the backup's staging folder (the consistent SQLite copies of NPM/Dockge/Beszel and the Uptime Kuma
+MariaDB dump, if those are configured), the paths in RESTORE_TEST_PATHS (backup env), and 25 random files.
+`restic restore --verify` re-reads every restored file and checks it against the snapshot.
+Then each SQLite copy must pass PRAGMA integrity_check and the Kuma dump must be complete.
+The temp dir (it holds secrets) is deleted afterwards. Read-only on the repository.
+Status: /var/lib/vpsdash-backup/restore-test.json (0644, no secrets) for the VPS Dashboard.
+Runs from vpsdash-restore-test.timer (1st of each month); manual: systemctl start vpsdash-restore-test
+"""
+import json, os, random, shutil, sqlite3, subprocess, tempfile, time
+
+ENV_FILE = "/etc/vpsdash-backup/env"
+OUT = "/var/lib/vpsdash-backup/restore-test.json"
+STAGE = "/var/lib/vpsdash-backup/staging"
+DEFAULT_PATHS = "/etc/ssh/sshd_config.d /opt/stacks/vps-dashboard/compose.yaml"   # override: RESTORE_TEST_PATHS in the backup env
+SAMPLE = 25
+
+
+def load_env():
+    env = dict(os.environ)
+    for line in open(ENV_FILE):
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            env[k.removeprefix("export ").strip()] = v.strip().strip('"').strip("'")
+    return env
+
+
+def restic(args, env, timeout=1800):
+    p = subprocess.run(["restic", *args], capture_output=True, text=True, env=env, timeout=timeout)
+    return p.returncode, p.stdout, p.stderr
+
+
+def write(doc):
+    try:
+        old = json.load(open(OUT))
+    except Exception:
+        old = {}
+    hist = (old.get("history") or [])[-11:] + [{k: doc.get(k) for k in ("lastRun", "result", "snapshot", "files", "bytes", "durationSec", "message")}]
+    doc["history"] = hist
+    tmp = OUT + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(doc, f)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, OUT)
+
+
+def main():
+    start = time.time()
+    doc = {"lastRun": int(start), "result": "error", "checks": []}
+    work = tempfile.mkdtemp(prefix="restore-test-", dir="/var/tmp")   # 0700, root only
+    try:
+        env = load_env()
+        FIXED = [STAGE] + env.get("RESTORE_TEST_PATHS", DEFAULT_PATHS).split()
+        code, out, err = restic(["snapshots", "--latest", "1", "--json"], env, 120)
+        if code != 0:
+            raise RuntimeError("cannot list snapshots (is the backup server reachable?)")
+        snap = json.loads(out)[-1]
+        doc.update(snapshot=snap["short_id"], snapshotTime=snap["time"][:19])
+        # random sample of regular files under 20 MB, outside the fixed set
+        code, out, _ = restic(["ls", snap["id"], "--json"], env, 300)
+        files = []
+        for line in out.splitlines():
+            try:
+                n = json.loads(line)
+            except ValueError:
+                continue
+            if n.get("type") == "file" and 0 < n.get("size", 0) < 20e6 and not any(n["path"].startswith(f) for f in FIXED):
+                files.append(n["path"])
+        sample = random.sample(files, min(SAMPLE, len(files)))
+        inc = [a for p in FIXED + sample for a in ("--include", p)]
+        code, out, err = restic(["restore", snap["id"], "--target", work, "--verify", *inc], env)
+        if code != 0:
+            raise RuntimeError("restic restore --verify failed: " + (err.strip().splitlines() or ["?"])[-1][:200])
+        doc["checks"].append({"name": "restic restore --verify", "ok": True, "detail": f"{len(sample)} random files + databases and configs, contents match the snapshot"})
+        nfiles, nbytes = 0, 0
+        for root, _, fs in os.walk(work):
+            for f in fs:
+                nfiles += 1
+                nbytes += os.path.getsize(os.path.join(root, f))
+        doc.update(files=nfiles, bytes=nbytes)
+        # every SQLite copy must open and pass integrity_check
+        sq = os.path.join(work, STAGE.lstrip("/"), "sqlite")
+        dbs = sorted(os.listdir(sq)) if os.path.isdir(sq) else []
+        if not dbs and env.get("SQLITE_DBS", "").strip():
+            doc["checks"].append({"name": "SQLite copies", "ok": False, "detail": "none in the snapshot"})
+        for name in dbs:
+            try:
+                c = sqlite3.connect(f"file:{os.path.join(sq, name)}?mode=ro", uri=True)
+                res = c.execute("PRAGMA integrity_check").fetchone()[0]
+                tables = c.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
+                c.close()
+                ok = res == "ok" and tables > 0
+                doc["checks"].append({"name": name.split("__")[-1], "ok": ok, "detail": f"integrity {res}, {tables} tables"})
+            except Exception as e:
+                doc["checks"].append({"name": name.split("__")[-1], "ok": False, "detail": f"{type(e).__name__}: {str(e)[:120]}"})
+        # Kuma MariaDB dump must be complete
+        dump = os.path.join(work, STAGE.lstrip("/"), "uptime-kuma.sql")
+        if os.path.exists(dump):
+            size = os.path.getsize(dump)
+            with open(dump, "rb") as f:
+                f.seek(max(0, size - 4096))
+                tail = f.read().decode(errors="replace")
+                f.seek(0)
+                head = f.read(200000).decode(errors="replace")
+            tables = head.count("CREATE TABLE")
+            ok = "Dump completed" in tail and size > 10000
+            doc["checks"].append({"name": "uptime-kuma.sql", "ok": ok, "detail": f"{size / 1e6:.1f} MB, {'complete' if 'Dump completed' in tail else 'TRUNCATED'}, {tables}+ tables"})
+        elif env.get("KUMA_MARIADB_CONTAINER", "").strip():
+            doc["checks"].append({"name": "uptime-kuma.sql", "ok": False, "detail": "not in the snapshot"})
+        bad = [c["name"] for c in doc["checks"] if not c["ok"]]
+        doc["result"] = "ok" if not bad else "error"
+        doc["message"] = f"Restored {nfiles} files from snapshot {snap['short_id']} and verified them" if not bad else "Failed checks: " + ", ".join(bad)
+    except Exception as e:
+        doc["message"] = str(e)[:240]
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    doc["durationSec"] = round(time.time() - start)
+    write(doc)
+    print(json.dumps({k: doc.get(k) for k in ("result", "snapshot", "files", "bytes", "durationSec", "message")}))
+    raise SystemExit(0 if doc["result"] == "ok" else 1)
+
+
+if __name__ == "__main__":
+    main()
