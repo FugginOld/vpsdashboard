@@ -504,25 +504,8 @@ a.repo { font-size: 12px; font-weight: 400; color: var(--ink-2); margin-left: 4p
 
     <div data-card="topology" class="card c7">
       <h2>Traffic path</h2>
-      <p class="sub">Public traffic (orange) passes through the firewall and CrowdSec to NPM, then reaches home over Tailscale (blue, dashed).</p>
-      <div class="scroll"><svg class="topo" viewBox="0 0 700 230" style="min-width:560px" role="img" aria-label="Network topology">
-        <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-          <path d="M0,0 L10,5 L0,10 z" fill="var(--axis)"/></marker></defs>
-        <path class="edge pub" d="M110,60 L170,60"/>
-        <path class="edge pub" d="M310,60 L370,60"/>
-        <path class="edge ts" d="M510,50 L560,30"/>
-        <path class="edge ts" d="M510,70 L560,110"/>
-        <path class="edge ts" d="M110,190 L170,190"/>
-        <path class="edge" d="M310,190 L370,190"/>
-        <g class="node"><rect x="10" y="35" width="100" height="50" rx="8"/><text x="60" y="57" text-anchor="middle">Internet</text><text class="s" x="60" y="73" text-anchor="middle">:80 / :443</text></g>
-        <g class="node"><rect x="170" y="35" width="140" height="50" rx="8"/><text x="240" y="57" text-anchor="middle">hostfw + CrowdSec</text><text class="s" x="240" y="73" text-anchor="middle">nftables</text></g>
-        <g class="node"><rect x="370" y="35" width="140" height="50" rx="8"/><text x="440" y="57" text-anchor="middle">Nginx Proxy Mgr</text><text class="s" x="440" y="73" text-anchor="middle">proxy hosts · TLS</text></g>
-        <g class="node"><rect x="560" y="5" width="130" height="50" rx="8"/><text x="625" y="27" text-anchor="middle">home server</text><text class="s" x="625" y="43" text-anchor="middle">plex · jellyfin</text></g>
-        <g class="node"><rect x="560" y="90" width="130" height="50" rx="8"/><text x="625" y="112" text-anchor="middle">other peers</text><text class="s" x="625" y="128" text-anchor="middle">via tailnet</text></g>
-        <g class="node"><rect x="10" y="165" width="100" height="50" rx="8"/><text x="60" y="187" text-anchor="middle">You (tailnet)</text><text class="s" x="60" y="203" text-anchor="middle">desktop · phone</text></g>
-        <g class="node"><rect x="170" y="165" width="140" height="50" rx="8"/><text x="240" y="187" text-anchor="middle">tailscale serve</text><text class="s" x="240" y="203" text-anchor="middle">5 admin UIs</text></g>
-        <g class="node"><rect x="370" y="165" width="140" height="50" rx="8"/><text x="440" y="187" text-anchor="middle">Admin UIs</text><text class="s" x="440" y="203" text-anchor="middle">127.0.0.1 only</text></g>
-      </svg></div>
+      <p class="sub">Public traffic (orange) passes through the firewall and CrowdSec to NPM, then reaches home over Tailscale (blue, dashed). Drawn from NPM's enabled proxy hosts and <code>tailscale serve</code>, so it follows changes within a minute.</p>
+      <div class="scroll"><svg class="topo" id="topoSvg" viewBox="0 0 760 230" style="min-width:560px" role="img" aria-label="Network topology"></svg></div>
     </div>
 
     <div data-card="tailnet" class="card c12 live">
@@ -1483,6 +1466,45 @@ function renderDockerDisk() {
   t.append(tb); box.append(h('details', null, h('summary', {text: `All ${im.count} images (size = space only this image uses)`}), h('div', {class: 'scroll'}, t)));
 }
 
+// Traffic path: public chain → NPM → one node per upstream device (from NPM's enabled proxy hosts),
+// and the tailnet admin path (from `tailscale serve`, via the host collector).
+function renderTopology() {
+  const svg = $('#topoSvg'); if (!svg) return;
+  const t = LIVE?.traffic, hosts = t?.proxyHosts, serve = HS()?.tsServe;
+  if (!hosts) { if (!svg.childElementCount) { const e = el('text', {x: 10, y: 30, class: 's'}, svg); e.textContent = t && !t.ok ? (t.error || 'NPM data unavailable') : 'Loading…'; } return; }
+  const peers = LIVE?.tailscale?.peers || [], isTs = ip => /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip) || /^fd7a:115c:a1e0:/i.test(ip);
+  const groups = []; hosts.forEach(hh => { let g = groups.find(x => x.server === hh.server); if (!g) groups.push(g = {server: hh.server, sites: []}); g.sites.push(hh); });
+  const NX = 590, NW = 160, GAP = 12, LH = 16;
+  let y = 10; groups.forEach(g => { g.y = y; g.h = 30 + LH * g.sites.length; y += g.h + GAP; });
+  const stackB = Math.max(y - GAP, 60), cy = Math.max(35, (10 + stackB) / 2), top = cy - 25, by = Math.max(stackB, top + 50) + 30;
+  svg.replaceChildren(); svg.setAttribute('viewBox', `0 0 760 ${by + 60}`);
+  const defs = el('defs', {}, svg), mk = el('marker', {id: 'arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse'}, defs);
+  el('path', {d: 'M0,0 L10,5 L0,10 z', fill: 'var(--axis)'}, mk);
+  const edge = (cls, d) => el('path', {class: 'edge ' + cls, d}, svg);
+  const txt = (g, x, yy, s, cls, title) => { const e = el('text', {x, y: yy, 'text-anchor': 'middle', ...(cls ? {class: cls} : {})}, g); e.textContent = s; if (title) el('title', {}, e).textContent = title; return e; };
+  const node = (x, yy, w, hgt, title, sub, tip) => { const g = el('g', {class: 'node'}, svg); el('rect', {x, y: yy, width: w, height: hgt, rx: 8}, g);
+    txt(g, x + w / 2, yy + 22, title); if (sub) txt(g, x + w / 2, yy + 38, sub, 's'); if (tip) el('title', {}, g).textContent = tip; return g; };
+  edge('pub', `M110,${cy} L170,${cy}`); edge('pub', `M310,${cy} L370,${cy}`);
+  const tlsN = hosts.filter(x => x.tls).length;
+  node(10, top, 100, 50, 'Internet', ':80 / :443');
+  node(170, top, 140, 50, 'hostfw + CrowdSec', 'nftables');
+  node(370, top, 160, 50, 'Nginx Proxy Mgr', `${hosts.length} host${hosts.length === 1 ? '' : 's'} · ${tlsN === hosts.length ? 'TLS' : tlsN + ' TLS'}${t.proxyDisabled ? ` · ${t.proxyDisabled} off` : ''}`,
+    hosts.map(x => `${x.domains.join(', ')} → ${x.scheme}://${x.server}:${x.port}${x.tls ? '' : ' (no TLS)'}`).join('\n'));
+  groups.forEach(g => {
+    const p = peers.find(q => q.ip === g.server), gy = g.y + g.h / 2;
+    edge(isTs(g.server) ? 'ts' : '', `M530,${cy} C560,${cy} 560,${gy} ${NX},${gy}`);
+    const n = node(NX, g.y, NW, g.h, p ? p.name : g.server, null, `${p ? p.name + ' · ' : ''}${g.server}${p && !p.online ? ' · offline' : ''}`);
+    if (p && !p.online) n.querySelector('rect').setAttribute('stroke-dasharray', '4 3');
+    g.sites.forEach((x, i) => txt(n, NX + NW / 2, g.y + 40 + i * LH, `${x.domains[0].split('.')[0]}${x.domains.length > 1 ? ' +' + (x.domains.length - 1) : ''} → :${x.port}`, 's', `${x.domains.join(', ')} → ${x.scheme}://${x.server}:${x.port}`));
+  });
+  const ports = serve?.ports || [], https = ports.filter(x => x.https).length;
+  edge('ts', `M110,${by + 25} L170,${by + 25}`); edge('', `M310,${by + 25} L370,${by + 25}`);
+  node(10, by, 100, 50, 'You (tailnet)', 'your devices');
+  node(170, by, 140, 50, 'tailscale serve', serve?.ok ? `${ports.length} port${ports.length === 1 ? '' : 's'}${https ? ` · ${https} HTTPS` : ''}` : 'unknown',
+    ports.map(x => `:${x.port}${x.https ? ' (HTTPS)' : ''} → ${x.target || '?'}`).join('\n'));
+  node(370, by, 160, 50, 'Admin UIs', '127.0.0.1 only');
+}
+
 // Dashboard code vs the public repo (host collector: local hashes every 10 min, GitHub every 6 h)
 function renderRepoSync(box) {
   const r = HS().repoSync; if (!r) return;
@@ -1939,7 +1961,7 @@ function updateBadges() {
 
 // ---------- Polling ----------
 function renderLive() { renderTiles(); renderHistory(); renderMem(); renderMonitors(); renderServices(); renderDetail(); renderTraffic(); renderCrowdsec(); renderPeers(); renderTailnet(); renderBackup();
-  renderMaint(); renderProt(); renderExposure(); renderPqcheck(); renderNetaudit(); renderSsh(); renderGeo(); renderErrors(); renderDockwatch(); renderDockerDisk(); renderBandwidth(); renderNowPlaying();
+  renderMaint(); renderProt(); renderExposure(); renderPqcheck(); renderNetaudit(); renderSsh(); renderGeo(); renderErrors(); renderDockwatch(); renderDockerDisk(); renderBandwidth(); renderNowPlaying(); renderTopology();
   if (typeof updateBadges === 'function') updateBadges(); }
 const renderAll = renderLive;
 function setSrc(sel, part, label) {

@@ -930,6 +930,20 @@ SYNC_FILE = "/etc/vpsdash/sync.json"   # written by vpsdash-dashboard-synced <co
 RS_EVERY, RS_GH_EVERY = 600, 6 * 3600
 
 
+def collect_ts_serve():
+    """Ports published on the tailnet with `tailscale serve` (for the Traffic path diagram)."""
+    code, out = run(["tailscale", "serve", "status", "--json"])
+    if code != 0:
+        raise RuntimeError("tailscale serve status failed")
+    cfg = json.loads(out or "{}") or {}
+    ports = []
+    for port, v in sorted((cfg.get("TCP") or {}).items(), key=lambda kv: int(kv[0])):
+        web = next((w for k, w in (cfg.get("Web") or {}).items() if k.endswith(":" + port)), {})
+        target = next((h.get("Proxy") for h in (web.get("Handlers") or {}).values() if h.get("Proxy")), None) or v.get("TCPForward")
+        ports.append({"port": int(port), "https": bool(v.get("HTTPS")), "target": target})
+    return {"ports": ports}
+
+
 def collect_repo_sync(old):
     import hashlib, urllib.request
     sync = json.load(open(SYNC_FILE))
@@ -1231,6 +1245,7 @@ def main():
         st["containers"], st["_restartLog"] = collect_containers(old.get("containers") or {}, old.get("_restartLog") or {})
     except Exception as e:
         st["containers"], st["_restartLog"] = {"ok": False, "error": f"collect_containers failed: {type(e).__name__}: {str(e)[:120]}"}, old.get("_restartLog") or {}
+    st["tsServe"] = safe(collect_ts_serve)
     rs_old = old.get("repoSync") or {}
     try:
         sync_m = os.path.getmtime(SYNC_FILE)

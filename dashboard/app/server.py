@@ -213,6 +213,27 @@ def _enabled_domains():
     return doms
 
 
+def _proxy_hosts():
+    """Enabled NPM proxy hosts (NPM renames disabled ones to *.conf.off): domains, upstream, TLS."""
+    hosts, disabled = [], len(glob.glob(os.path.join(NPM_HOSTS, "*.conf.off")))
+    for conf in glob.glob(os.path.join(NPM_HOSTS, "*.conf")):
+        try:
+            with open(conf) as f:
+                txt = f.read()
+        except OSError:
+            continue
+        get = lambda rx: (re.search(rx, txt, re.M) or [None, None])[1]
+        names = (get(r"^\s*server_name\s+([^;]+);") or "").split()
+        if not names:
+            continue
+        port = get(r"^\s*set \$port\s+(\d+);")
+        hosts.append({"domains": [d.lower() for d in names], "server": (get(r'^\s*set \$server\s+"?([^";\s]+)"?;') or ""),
+                      "port": int(port) if port else None, "scheme": get(r"^\s*set \$forward_scheme\s+(\w+);") or "http",
+                      "tls": bool(re.search(r"^\s*listen\s+(\[::\]:)?443\b.*\bssl\b", txt, re.M))})
+    hosts.sort(key=lambda h: h["domains"][0])
+    return hosts, disabled
+
+
 def fetch_traffic():
     if not os.path.isdir(NPM_LOGS):
         return {"ok": False, "error": "NPM logs not mounted"}
@@ -262,8 +283,11 @@ def fetch_traffic():
             _file_cache.pop(gone, None)
         for tgt in [fallback, *series.values()]:
             tgt["codes5"] = tgt["codes5"].most_common()
+        proxy, proxy_off = _proxy_hosts()
         return {"ok": True, "days": days, "hours": [h.isoformat() for h in hours],
-                "hosts": [{"domain": d, **series[d]} for d in domains], "fallback": fallback}
+                "hosts": [{"domain": d, **series[d]} for d in domains], "fallback": fallback,
+                "proxyHosts": proxy, "proxyDisabled": proxy_off}
+
     except Exception as e:
         return {"ok": False, "error": f"NPM log parsing failed: {type(e).__name__}"}
 
@@ -443,7 +467,7 @@ def fetch_host():
            "protection": clean(st.get("protection")), "ssh": clean(st.get("ssh")), "dockwatch": clean(st.get("dockwatch")),
            "exposure": clean(st.get("exposure")), "tailnet": clean(st.get("tailnet")), "pqcheck": clean(st.get("pqcheck")),
            "containers": clean(st.get("containers")), "dockerDisk": clean(st.get("dockerDisk")),
-           "repoSync": clean(st.get("repoSync"))}
+           "repoSync": clean(st.get("repoSync")), "tsServe": clean(st.get("tsServe"))}
     # Tailnet grant audit, written every 6 h by the root timer vpsdash-netaudit
     try:
         with open(os.path.join(os.path.dirname(HOST_STATUS), "netaudit.json")) as f:
