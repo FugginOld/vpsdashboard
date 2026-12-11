@@ -1,4 +1,4 @@
-# vpsdashboard
+# VPS Dashboard
 
 A live, single-page dashboard for a self-hosted Docker VPS. It's a stdlib-only Python backend in a
 read-only `python:3.13-alpine` container (uid 65534, no published ports), plus a few root
